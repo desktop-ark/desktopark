@@ -1,0 +1,28 @@
+{
+  "root": {
+    "id": "root",
+    "childrenIds": ["base"]
+  },
+  "base": {
+    "id": "base",
+    "parentId": "root",
+    "nlsResourceId": "title",
+    "title": "DesktopArk",
+    "childrenIds": ["session"]
+  },
+  "session": {
+    "id": "session",
+    "parentId": "base",
+    "nlsResourceId": "session.label",
+    "title": "DesktopArk Session",
+    "instancePage": true,
+    "fixInstanceId": 0,
+    "elements": {
+      "0": {
+        "type": "sessionPage",
+        "paramId": "app.desktopark.sessions.desktopark",
+        "instancePageId": "sessions.genericInstancePage"
+      }
+    }
+  }
+}

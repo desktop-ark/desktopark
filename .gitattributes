@@ -1,0 +1,15 @@
+# Files that are EXECUTED ON LINUX must keep LF endings.
+#
+# core.autocrlf=true rewrites checked-out files to CRLF, and publish-relay.ps1
+# uploads the working copy byte-for-byte to Azure Blob — so a CRLF working tree
+# ships a CRLF bash script to the DMZ box. Real Linux bash does not treat \r as
+# whitespace: `}\r` is not the reserved word `}`, so a shell function can fail
+# to parse. These attributes pin the endings regardless of autocrlf.
+dmz-relay/*.sh        text eol=lf
+dmz-relay/nginx.conf  text eol=lf
+dmz-relay/*.service   text eol=lf
+# Android build scripts run inside WSL bash.
+desktop-windows/android/*.sh  text eol=lf
+# Every shell script runs on Linux (or in a Linux container) — keep LF everywhere.
+*.sh                  text eol=lf
+desktop-linux/package/desktopark  text eol=lf

@@ -1,0 +1,141 @@
+DesktopArk Windows Client — Third-Party Software Notices
+========================================================
+
+DesktopArk itself is Copyright (C) 2026 RDD Software Inc. and licensed under the
+GNU Affero General Public License v3.0 only (SPDX: AGPL-3.0-only); see
+licenses/AGPL-3.0.txt. Source code: see the DesktopArk repository.
+
+This product bundles the third-party components listed below. Each is used
+under the license shown. Full license texts are provided in the licenses/
+folder next to this file (Apache-2.0.txt, LGPL-2.1.txt,
+OpenH264-Cisco-BINARY_LICENSE.txt, UI-fonts-OFL-1.1.txt); the shorter licenses
+are reproduced in full inline.
+
+None of the third-party components below is GPL-licensed. libx264 (GPL) is not
+used anywhere; H.264 goes through Cisco's OpenH264 binary (see 3).
+
+--------------------------------------------------------------------------------
+1. FreeRDP  (also WinPR, freerdp-client)
+   Files:    freerdp3.dll, freerdp-client3.dll, winpr3.dll, sdl-freerdp.exe
+   License:  Apache License 2.0  (SPDX: Apache-2.0)
+   Copyright: © The FreeRDP Project and contributors
+   Notice:   Portions of this software are based on FreeRDP
+             (https://www.freerdp.com/). Licensed under the Apache License,
+             Version 2.0. See licenses/Apache-2.0.txt. This build includes
+             modifications by RDD Software Inc. (listed in NOTICE in the
+             DesktopArk source tree).
+
+--------------------------------------------------------------------------------
+2. FFmpeg  (libavcodec, libavutil, libswscale, libswresample)
+   Files:    avcodec-*.dll, avutil-*.dll, swresample-*.dll, swscale-*.dll
+   Build:    FFmpeg 8.1.2, unmodified, built by vcpkg's ffmpeg port with LGPL
+             features only, pinned by desktop-linux/windows-deps/vcpkg.json
+             (vcpkg baseline a0b1c8d3a477c1cb4813d8e127a56961707ca42b).
+   License:  GNU Lesser General Public License, version 2.1 or later
+             (SPDX: LGPL-2.1-or-later)
+   Copyright: © The FFmpeg developers
+   Notice:   This product uses libraries of the FFmpeg project under the
+             LGPLv2.1. FFmpeg is a trademark of Fabrice Bellard. This build is
+             configured WITHOUT --enable-gpl and WITHOUT libx264 (it is LGPL,
+             not GPL). The FFmpeg libraries are dynamically linked and may be
+             replaced by the user with compatible versions. The corresponding
+             source code for the exact FFmpeg version shipped is available on
+             request and from https://ffmpeg.org/. See licenses/LGPL-2.1.txt.
+
+--------------------------------------------------------------------------------
+3. OpenH264  (Cisco Systems)
+   Files:    openh264 DLL — NOT distributed with this product. It is downloaded
+             at runtime, directly from Cisco (ciscobinary.openh264.org), to the
+             user's device, and only if the user leaves it enabled in the
+             session settings. Only Cisco's own binary, downloaded this way,
+             carries Cisco's AVC/H.264 patent-portfolio coverage.
+   Version:  2.5.0, fetched over HTTPS and verified against a pinned SHA-256.
+   License:  BSD 2-Clause "Simplified" License  (SPDX: BSD-2-Clause)
+   Copyright: © 2014 Cisco Systems, Inc.
+   Notice:   OpenH264 Video Codec provided by Cisco Systems, Inc.
+
+   Cisco's binary license — including the BSD license text, the AVC/H.264
+   Patent Portfolio License Notice and its conditions — is reproduced in full,
+   as Cisco requires, in licenses/OpenH264-Cisco-BINARY_LICENSE.txt.
+
+--------------------------------------------------------------------------------
+4. SDL3 (Simple DirectMedia Layer)  and  5. SDL3_ttf
+   Files:    SDL3.dll, SDL3_ttf.dll
+   License:  zlib License  (SPDX: Zlib)
+   Copyright: © 1997-2025 Sam Lantinga and the SDL contributors
+
+   This software is provided 'as-is', without any express or implied warranty.
+   In no event will the authors be held liable for any damages arising from the
+   use of this software. Permission is granted to anyone to use this software
+   for any purpose, including commercial applications, and to alter it and
+   redistribute it freely, subject to the following restrictions:
+     1. The origin of this software must not be misrepresented; you must not
+        claim that you wrote the original software. If you use this software in
+        a product, an acknowledgment in the product documentation would be
+        appreciated but is not required.
+     2. Altered source versions must be plainly marked as such, and must not be
+        misrepresented as being the original software.
+     3. This notice may not be removed or altered from any source distribution.
+
+--------------------------------------------------------------------------------
+6. FreeType  (bundled via SDL3_ttf)
+   License:  The FreeType License (FTL, BSD-style)  (SPDX: FTL)
+   Copyright: © 1996-2025 The FreeType Project (www.freetype.org)
+   Notice:   Portions of this software are copyright © The FreeType Project.
+             All rights reserved. Used under the FreeType License.
+
+--------------------------------------------------------------------------------
+7. OpenSSL 3
+   Files:    libcrypto-3-x64.dll, libssl-3-x64.dll (and legacy.dll provider)
+   License:  Apache License 2.0  (SPDX: Apache-2.0)
+   Copyright: © 1998-2025 The OpenSSL Project Authors
+   Notice:   This product includes software developed by the OpenSSL Project
+             for use in the OpenSSL Toolkit (https://www.openssl.org/).
+             See licenses/Apache-2.0.txt.
+
+--------------------------------------------------------------------------------
+8. zlib
+   Files:    zlib1.dll / z.dll
+   License:  zlib License  (SPDX: Zlib)
+   Copyright: © 1995-2024 Jean-loup Gailly and Mark Adler
+   (Full zlib-license text is identical in form to the SDL notice above.)
+
+--------------------------------------------------------------------------------
+9. uriparser  (if present)
+   Files:    uriparser.dll
+   License:  BSD 3-Clause License  (SPDX: BSD-3-Clause)
+   Copyright: © 2007 Weijia Song and Sebastian Pipping
+
+   Redistribution and use in source and binary forms, with or without
+   modification, are permitted provided that the conditions of the BSD
+   3-Clause License are met (retain copyright/conditions/disclaimer; do not use
+   the names of the authors to endorse derived products without permission).
+   Software provided "AS IS" without warranty.
+
+--------------------------------------------------------------------------------
+10. UI fonts  (Bricolage Grotesque, Hanken Grotesk, Space Mono)
+   Files:    embedded in the application UI
+   License:  SIL Open Font License 1.1  (SPDX: OFL-1.1)
+   Copyright: see licenses/UI-fonts-OFL-1.1.txt (full text + per-family notices)
+
+--------------------------------------------------------------------------------
+11. Microsoft Edge WebView2 Runtime  (offline installer, bundled)
+   License:  Microsoft Software License Terms (redistributable)
+   Notice:   The installer includes Microsoft's WebView2 Runtime offline
+             installer, redistributed under Microsoft's WebView2 distribution
+             terms (https://developer.microsoft.com/microsoft-edge/webview2/).
+
+--------------------------------------------------------------------------------
+12. Rust crates and JavaScript packages compiled into the application
+   Licenses: MIT, Apache-2.0, ISC, BSD-2-Clause, BSD-3-Clause, Zlib,
+             Unicode-3.0, BSL-1.0, MPL-2.0 (cssparser, selectors, dtoa-short,
+             option-ext — source available from crates.io), and
+             Apache-2.0 AND ISC (ring).
+   Notice:   The complete per-package list with license texts is generated at
+             release time from the lockfiles:
+               cargo about generate   (src-tauri/Cargo.lock)
+               npx license-checker --production   (package-lock.json)
+             and shipped alongside this file.
+
+================================================================================
+For questions about these notices, open an issue in the DesktopArk repository.

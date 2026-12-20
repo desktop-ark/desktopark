@@ -1,0 +1,3 @@
+# 0.1.0
+
+- Initial packaging of the DesktopArk client (launcher + conn + sdl-freerdp) as an IGEL OS 12 app.

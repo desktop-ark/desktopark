@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- DesktopArk mark: the sailboat on a light rounded badge.
+     Geometry/colors mirror desktop-linux launcher.rs paint_logo()
+     (LOGO_CARD #FBFEFF, LOGO_INK #182B40, LOGO_OCEAN #0071D0, LOGO_SOFT #78B4E0).
+     Keeps the upstream filename so the SDL resource plumbing stays untouched. -->
+<svg xmlns="http://www.w3.org/2000/svg" version="1.1" width="128" height="128" viewBox="0 0 128 128">
+  <rect x="0" y="0" width="128" height="128" rx="16" fill="#FBFEFF"/>
+  <!-- Hull: trapezoid, narrower at the waterline -->
+  <polygon points="25.6,74.24 102.4,74.24 83.2,103.68 44.8,103.68" fill="#182B40"/>
+  <!-- Mast -->
+  <line x1="61.44" y1="74.24" x2="61.44" y2="15.36" stroke="#182B40" stroke-width="4"/>
+  <!-- Mainsail (right) -->
+  <polygon points="61.44,15.36 89.34,70.4 64.64,70.4" fill="#0071D0"/>
+  <!-- Jib (left) -->
+  <polygon points="61.44,15.36 58.24,70.4 44.8,70.4" fill="#78B4E0"/>
+  <!-- Wave under the hull -->
+  <line x1="25.6" y1="115.2" x2="102.4" y2="115.2" stroke="#0071D0" stroke-width="4" stroke-linecap="round"/>
+</svg>

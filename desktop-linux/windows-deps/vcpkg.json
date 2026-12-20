@@ -1,0 +1,16 @@
+{
+  "$comment": "Pinned third-party deps for the Windows RDP engine (sdl-freerdp.exe); see desktop-linux/WINDOWS.md. FFmpeg is LGPL-only: never add the 'gpl', 'x264', 'x265' or 'nonfree' features, because desktop-windows/src-tauri/THIRD-PARTY-LICENSES.txt promises an LGPL build.",
+  "name": "desktopark-windows-engine",
+  "version-string": "0.0.0",
+  "builtin-baseline": "a0b1c8d3a477c1cb4813d8e127a56961707ca42b",
+  "dependencies": [
+    "openssl",
+    "zlib",
+    "uriparser",
+    {
+      "name": "ffmpeg",
+      "default-features": false,
+      "features": ["avcodec", "swscale", "swresample"]
+    }
+  ]
+}

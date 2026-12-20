@@ -1,0 +1,6 @@
+# Build context for dmz-relay/Dockerfile: Go sources only, never local secrets or builds.
+relay
+relay.bak
+*.tgz
+*.env
+.env*

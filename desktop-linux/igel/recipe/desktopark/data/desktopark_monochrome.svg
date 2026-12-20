@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- monochrome echo of the DesktopArk mark: wave-arc wrapping a monitor -->
+  <path d="M32 6a26 26 0 1 0 26 26" stroke="#ffffff" stroke-width="6" fill="none" stroke-linecap="round"/>
+  <rect x="20" y="22" width="26" height="17" rx="2.5" fill="#ffffff"/>
+  <path d="M30 39h6l2 6h-10z" fill="#ffffff"/>
+  <path d="M10 52c8-6 36-6 44 0" stroke="#ffffff" stroke-width="4" fill="none" stroke-linecap="round"/>
+</svg>

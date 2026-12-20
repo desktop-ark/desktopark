@@ -1,0 +1,95 @@
+apply plugin: 'com.android.library'
+
+// Modified by RDD Software Inc., 2026: host-selectable native ABIs (arkAbis);
+// no H.264 in the DesktopArk Android build (OpenH264 off, FFmpeg audio-only).
+
+// DesktopArk: a host project may narrow the native ABIs (e.g. arkAbis=x86_64 for a
+// Chromebook dev loop); stock aFreeRDP keeps building all four.
+def arkAbis = rootProject.hasProperty('arkAbis') ? rootProject.property('arkAbis').toString().split(',') : ['arm64-v8a', 'armeabi-v7a', 'x86_64', 'x86']
+
+android {
+    compileSdkVersion = rootProject.ext.compileApi
+    buildToolsVersion = rootProject.ext.toolsVersion
+    packagingOptions {
+        jniLibs {
+            pickFirsts += ['lib/arm64-v8a/libfreerdp3.so', 'lib/armeabi-v7a/libfreerdp3.so', 'lib/x86/libfreerdp3.so', 'lib/x86_64/libfreerdp3.so', 'lib/arm64-v8a/libfreerdp-client3.so', 'lib/armeabi-v7a/libfreerdp-client3.so', 'lib/x86/libfreerdp-client3.so', 'lib/x86_64/libfreerdp-client3.so', 'lib/arm64-v8a/libwinpr3.so', 'lib/armeabi-v7a/libwinpr3.so', 'lib/x86/libwinpr3.so', 'lib/x86_64/libwinpr3.so']
+        }
+    }
+
+
+    defaultConfig {
+        minSdkVersion rootProject.ext.minApi
+        targetSdkVersion rootProject.ext.targetApi
+	    ndkVersion = "29.0.13113456"
+
+        ndk {
+            //noinspection ChromeOsAbiSupport
+            abiFilters(*arkAbis)
+        }
+        externalNativeBuild {
+            cmake {
+                // No H.264 at all: compiling OpenH264 / FFmpeg H.264 ourselves carries no
+                // patent-pool coverage. FFmpeg stays for audio formats only.
+                arguments "-DWITH_FFMPEG=ON", "-DWITH_OPENH264=OFF", "-DWITH_VIDEO_FFMPEG=OFF",
+                        "-DWITH_OPUS=ON",   "-DWITH_WEBP=ON",
+                        "-DWITH_JPEG=ON",   "-DWITH_PNG=ON",
+                        "-DWITH_CJSON=ON",  "-DWITH_OPENSSL=ON"
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.txt'
+            externalNativeBuild {
+                cmake {
+                    abiFilters(*arkAbis)
+                }
+            }
+        }
+        debug {
+            jniDebuggable true
+            externalNativeBuild {
+                cmake {
+                    abiFilters(*arkAbis)
+                }
+            }
+        }
+        qa {
+            jniDebuggable false
+            externalNativeBuild {
+                cmake {
+                    abiFilters "arm64-v8a"
+                }
+            }
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+    buildFeatures {
+        viewBinding true
+    }
+    externalNativeBuild {
+        cmake {
+            path file('src/main/cpp/CMakeLists.txt')
+        }
+    }
+}
+
+dependencies {
+    implementation 'androidx.appcompat:appcompat:1.7.1'
+    implementation 'androidx.core:core:1.18.0'
+    implementation 'androidx.preference:preference:1.2.1'
+    implementation 'androidx.recyclerview:recyclerview:1.4.0'
+    implementation 'androidx.lifecycle:lifecycle-viewmodel:2.10.0'
+    implementation 'androidx.lifecycle:lifecycle-livedata:2.10.0'
+
+    implementation "androidx.room:room-runtime:2.8.4"
+    annotationProcessor "androidx.room:room-compiler:2.8.4"
+
+    implementation 'net.zetetic:sqlcipher-android:4.16.0@aar'
+    implementation 'androidx.sqlite:sqlite:2.6.2'
+}

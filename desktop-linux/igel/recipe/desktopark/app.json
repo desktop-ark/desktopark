@@ -1,0 +1,30 @@
+{
+  "author": "DesktopArk",
+  "categories": [
+    "Network"
+  ],
+  "icons": {
+    "app": "desktopark_portal.svg",
+    "monochrome": "desktopark_monochrome.svg"
+  },
+  "name": "desktopark",
+  "public_version": "0.2.0 BUILD 5",
+  "release": "",
+  "requires": [
+    {
+      "name": "base_system",
+      "version": ">=12.5.0-0"
+    }
+  ],
+  "rw_partition": {
+    "size": "small",
+    "flags": [
+      "allow_execute"
+    ]
+  },
+  "summary": {
+    "en": "DesktopArk remote desktop client"
+  },
+  "vendor": "DesktopArk",
+  "version": "0.2.0+5"
+}

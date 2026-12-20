@@ -1,0 +1,26 @@
+# Build environment for IGEL OS 12 targets.
+# IGEL's SDK (igelpkg) builds OS 12 apps against Debian bookworm (glibc 2.36);
+# binaries from the Ubuntu 24.04 dev box (glibc 2.39) do not run on the device,
+# so everything ships from this image instead. Same prereqs as build.sh's
+# header, plus explicit X11/Wayland/GL headers: SDL3 autodetects its video
+# drivers from installed headers, and the device session must not depend on
+# what the dev box happened to have.
+# Digest-pinned for reproducible prod builds (bookworm @ 2026-07). To bump:
+# `docker pull debian:bookworm && docker inspect debian:bookworm --format '{{index .RepoDigests 0}}'`
+FROM debian:bookworm@sha256:9344f8b8992482f80cba753f323adeaf17690076c095ccff6cc9536be98185dc
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential cmake git curl ca-certificates pkg-config bzip2 rsync nasm \
+    libssl-dev zlib1g-dev \
+    libpulse-dev libasound2-dev libv4l-dev libusb-1.0-0-dev \
+    libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev \
+    libxss-dev libxkbcommon-dev libxkbcommon-x11-dev \
+    libwayland-dev wayland-protocols libdecor-0-dev \
+    libegl1-mesa-dev libgl1-mesa-dev libgles2-mesa-dev libdrm-dev libgbm-dev \
+    libdbus-1-dev libudev-dev \
+ && rm -rf /var/lib/apt/lists/*
+
+# Rust for launcher + conn — toolchain pinned (was `stable`, which floats).
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
+RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.97.0

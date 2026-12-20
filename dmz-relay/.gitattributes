@@ -1,0 +1,2 @@
+# The DMZ box runs these under bash - keep LF so it never sees CRLF (\r) errors.
+*.sh text eol=lf

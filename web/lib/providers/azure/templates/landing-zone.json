@@ -1,0 +1,217 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "_generator": {
+      "name": "bicep",
+      "version": "0.46.1.21595",
+      "templateHash": "5473781606316222937"
+    }
+  },
+  "parameters": {
+    "namePrefix": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 11,
+      "metadata": {
+        "description": "Short prefix for all AVD object names, e.g. \"avd\". Lowercase alphanumeric."
+      }
+    },
+    "location": {
+      "type": "string",
+      "defaultValue": "[resourceGroup().location]",
+      "metadata": {
+        "description": "AVD METADATA region -- where host pool / app group / workspace metadata lives.\nThis is NOT where session host VMs run; those may sit in another region.\nIMMUTABLE once the host pool exists: changing it means delete + recreate, so it\nalso fixes the data residency of AVD service metadata. Choose deliberately.\n"
+      }
+    },
+    "hostPoolType": {
+      "type": "string",
+      "defaultValue": "Pooled",
+      "allowedValues": [
+        "Pooled",
+        "Personal"
+      ],
+      "metadata": {
+        "description": "Pooled = many users share hosts. Personal = one desktop bound per user."
+      }
+    },
+    "loadBalancerType": {
+      "type": "string",
+      "defaultValue": "BreadthFirst",
+      "allowedValues": [
+        "BreadthFirst",
+        "DepthFirst",
+        "Persistent"
+      ],
+      "metadata": {
+        "description": "Personal pools must use Persistent. Pooled pools balance across hosts."
+      }
+    },
+    "maxSessionLimit": {
+      "type": "int",
+      "defaultValue": 2,
+      "minValue": 1,
+      "maxValue": 999,
+      "metadata": {
+        "description": "Max concurrent sessions per session host. Forced to 1 for Personal pools."
+      }
+    },
+    "personalDesktopAssignmentType": {
+      "type": "string",
+      "defaultValue": "Automatic",
+      "allowedValues": [
+        "Automatic",
+        "Direct"
+      ],
+      "metadata": {
+        "description": "Personal pools only -- how a desktop becomes bound to a user."
+      }
+    },
+    "registrationTokenExpiration": {
+      "type": "string",
+      "defaultValue": "[dateTimeAdd(utcNow('u'), 'PT24H')]",
+      "metadata": {
+        "description": "Registration token lifetime. Azure permits 1 hour to 30 days.\nThis token is the JOIN SECRET for the pool: anything holding it can register as\na session host, so keep it short. Default is 24h from deployment time.\nutcNow() is only legal in a parameter default, which is why it lives here.\n"
+      }
+    },
+    "desktopUserPrincipalIds": {
+      "type": "array",
+      "defaultValue": [],
+      "metadata": {
+        "description": "Entra object IDs (users or groups) to grant \"Desktop Virtualization User\" on the\ndesktop application group. Without this the desktop never appears in a user feed.\nNOTE: this is only half of access -- users ALSO need \"Virtual Machine User Login\"\non the session hosts, which session-hosts.bicep grants.\n"
+      }
+    },
+    "principalsAreUsers": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "Set false when granting to groups rather than users -- skips Entra principal-type lookup."
+      }
+    },
+    "workspaceFriendlyName": {
+      "type": "string",
+      "defaultValue": "Desktops",
+      "metadata": {
+        "description": "Friendly name shown to users in their client feed."
+      }
+    },
+    "tags": {
+      "type": "object",
+      "defaultValue": {},
+      "metadata": {
+        "description": "Tags applied to every resource."
+      }
+    }
+  },
+  "variables": {
+    "hostPoolName": "[format('{0}-hp', parameters('namePrefix'))]",
+    "appGroupName": "[format('{0}-dag', parameters('namePrefix'))]",
+    "workspaceName": "[format('{0}-ws', parameters('namePrefix'))]",
+    "isPersonal": "[equals(parameters('hostPoolType'), 'Personal')]",
+    "effectiveLoadBalancerType": "[if(variables('isPersonal'), 'Persistent', parameters('loadBalancerType'))]",
+    "effectiveMaxSessionLimit": "[if(variables('isPersonal'), 1, parameters('maxSessionLimit'))]",
+    "desktopVirtualizationUserRoleId": "1d18fff3-a72a-46b5-b4a9-0b38a3cd7e63"
+  },
+  "resources": [
+    {
+      "type": "Microsoft.DesktopVirtualization/hostPools",
+      "apiVersion": "2024-04-03",
+      "name": "[variables('hostPoolName')]",
+      "location": "[parameters('location')]",
+      "tags": "[parameters('tags')]",
+      "properties": {
+        "hostPoolType": "[parameters('hostPoolType')]",
+        "loadBalancerType": "[variables('effectiveLoadBalancerType')]",
+        "maxSessionLimit": "[variables('effectiveMaxSessionLimit')]",
+        "personalDesktopAssignmentType": "[if(variables('isPersonal'), parameters('personalDesktopAssignmentType'), null())]",
+        "preferredAppGroupType": "Desktop",
+        "startVMOnConnect": true,
+        "validationEnvironment": false,
+        "registrationInfo": {
+          "expirationTime": "[parameters('registrationTokenExpiration')]",
+          "registrationTokenOperation": "Update"
+        },
+        "customRdpProperty": "targetisaadjoined:i:1;enablerdsaadauth:i:1;"
+      }
+    },
+    {
+      "type": "Microsoft.DesktopVirtualization/applicationGroups",
+      "apiVersion": "2024-04-03",
+      "name": "[variables('appGroupName')]",
+      "location": "[parameters('location')]",
+      "tags": "[parameters('tags')]",
+      "properties": {
+        "hostPoolArmPath": "[resourceId('Microsoft.DesktopVirtualization/hostPools', variables('hostPoolName'))]",
+        "applicationGroupType": "Desktop",
+        "friendlyName": "[parameters('workspaceFriendlyName')]"
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.DesktopVirtualization/hostPools', variables('hostPoolName'))]"
+      ]
+    },
+    {
+      "type": "Microsoft.DesktopVirtualization/workspaces",
+      "apiVersion": "2024-04-03",
+      "name": "[variables('workspaceName')]",
+      "location": "[parameters('location')]",
+      "tags": "[parameters('tags')]",
+      "properties": {
+        "friendlyName": "[parameters('workspaceFriendlyName')]",
+        "applicationGroupReferences": [
+          "[resourceId('Microsoft.DesktopVirtualization/applicationGroups', variables('appGroupName'))]"
+        ]
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.DesktopVirtualization/applicationGroups', variables('appGroupName'))]"
+      ]
+    },
+    {
+      "copy": {
+        "name": "desktopUserAssignments",
+        "count": "[length(parameters('desktopUserPrincipalIds'))]"
+      },
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "scope": "[resourceId('Microsoft.DesktopVirtualization/applicationGroups', variables('appGroupName'))]",
+      "name": "[guid(resourceId('Microsoft.DesktopVirtualization/applicationGroups', variables('appGroupName')), parameters('desktopUserPrincipalIds')[copyIndex()], variables('desktopVirtualizationUserRoleId'))]",
+      "properties": {
+        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('desktopVirtualizationUserRoleId'))]",
+        "principalId": "[parameters('desktopUserPrincipalIds')[copyIndex()]]",
+        "principalType": "[if(parameters('principalsAreUsers'), 'User', 'Group')]"
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.DesktopVirtualization/applicationGroups', variables('appGroupName'))]"
+      ]
+    }
+  ],
+  "outputs": {
+    "hostPoolName": {
+      "type": "string",
+      "value": "[variables('hostPoolName')]"
+    },
+    "hostPoolResourceId": {
+      "type": "string",
+      "value": "[resourceId('Microsoft.DesktopVirtualization/hostPools', variables('hostPoolName'))]"
+    },
+    "appGroupName": {
+      "type": "string",
+      "value": "[variables('appGroupName')]"
+    },
+    "appGroupResourceId": {
+      "type": "string",
+      "value": "[resourceId('Microsoft.DesktopVirtualization/applicationGroups', variables('appGroupName'))]"
+    },
+    "workspaceName": {
+      "type": "string",
+      "value": "[variables('workspaceName')]"
+    },
+    "workspaceResourceId": {
+      "type": "string",
+      "value": "[resourceId('Microsoft.DesktopVirtualization/workspaces', variables('workspaceName'))]"
+    },
+    "location": {
+      "type": "string",
+      "value": "[parameters('location')]"
+    }
+  }
+}

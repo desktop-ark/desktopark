@@ -1,0 +1,24 @@
+# gitleaks config for this repo (used by CI's secret scan, .github/workflows/ci.yml).
+# Default rules, plus a short, reviewed list of known false positives. Keep each
+# entry narrow and explain it — never allowlist a whole file of our own code.
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Vendored upstream sources: keyboard-layout ID tables and PKCS#11 constants trip generic-api-key"
+paths = [
+  '''(^|/)FreeRDP/client/X11/xkb_layout_ids\.c$''',
+  '''(^|/)FreeRDP/libfreerdp/locale/(keyboard_apple|xkb_layout_ids)\.c$''',
+  '''(^|/)FreeRDP/winpr/libwinpr/ncrypt/ncrypt_pkcs11\.c$''',
+]
+
+[[allowlists]]
+description = "Placeholders and identifiers that look like keys but aren't"
+regexTarget = "line"
+regexes = [
+  '''REPLACE_ME''',                   # install-relay.sh example env lines
+  '''encKeyB64\.length''',            # length check on TUNNEL_ENC_KEY, not the key
+  '''token_mode = 'legacy-hs256'\s*$''', # SQL literal in relay-resolver.ts
+  '''tokenMode === "legacy-hs256"''',   # relay token-mode name compared in api/relays
+]

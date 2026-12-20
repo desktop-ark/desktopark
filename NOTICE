@@ -1,0 +1,130 @@
+DesktopArk
+Copyright (C) 2026 RDD Software Inc.
+
+DesktopArk's own code is licensed under the GNU Affero General Public License,
+version 3 only (SPDX: AGPL-3.0-only). See LICENSE.
+
+The DesktopArk name and logo are trademarks of RDD Software Inc. and are not
+licensed under the AGPL. See TRADEMARKS.md.
+
+This repository contains source code only — no compiled binaries (the one
+exception is the standard Gradle wrapper jar). Third-party code included in
+the repository is listed below; it keeps its original license.
+
+================================================================================
+FreeRDP/  —  Apache License 2.0  (FreeRDP/LICENSE)
+================================================================================
+FreeRDP: A Remote Desktop Protocol Implementation
+Copyright the FreeRDP project and its contributors (https://www.freerdp.com/).
+
+Upstream version: a snapshot of upstream FreeRDP master taken after the 3.26.0
+release (cmake/GetProjectVersion.cmake reports 3.26.1-dev0).
+
+Included third-party notices:
+  - winpr/libwinpr/sysinfo/cpufeatures/  Copyright (C) 2016 The Android Open
+    Source Project, Apache License 2.0 (see the NOTICE file in that directory).
+  - uwac/protocols/server-decoration.xml  Copyright (C) 2015 Martin Gräßlin,
+    GNU LGPL 2.1 or later.
+
+Modified by RDD Software Inc. Our changes inside FreeRDP/ are licensed under the
+Apache License 2.0, like the files they live in. Every modified file carries a
+"Modified by RDD Software Inc., 2026: ..." line in its header:
+  CMakeLists.txt                                   Windows version-resource branding
+  channels/rdpecam/client/CMakeLists.txt           Media Foundation camera backend on Windows
+  channels/rdpecam/client/camera_device_enum_main.c  select the MF camera subsystem on Windows
+  channels/rdpsnd/client/pulse/rdpsnd_pulse.c      cap queued playback audio at 200 ms
+  channels/rdpsnd/client/winmm/rdpsnd_winmm.c      queue-depth tracking, true latency, 200 ms cap
+  client/SDL/SDL3/CMakeLists.txt                   build the session overlay + Windows icon resource
+  client/SDL/SDL3/sdl_channels.cpp                 perf HUD hooks on the graphics pipeline
+  client/SDL/SDL3/sdl_context.cpp / .hpp           branding, perf HUD/log, overlay, damage coalescing
+  client/SDL/SDL3/sdl_freerdp.cpp                  overlay events; coalesced damage batches
+  client/SDL/SDL3/sdl_utils.cpp                    window title prefix
+  client/SDL/SDL3/sdl_window.cpp / .hpp            opaque blending; overlay rendering
+  libfreerdp/CMakeLists.txt                        accept both FFmpeg variable casings (vcpkg)
+  libfreerdp/codec/dsp_ffmpeg.c                    Windows: don't advertise AAC encode
+  libfreerdp/codec/h264_ffmpeg.c                   camera encode: VBV peak-bitrate cap
+  libfreerdp/codec/h264_openh264.c                 camera encode: no frame skipping, bitrate ceiling
+  libfreerdp/codec/video.c                         camera H.264 encode uses VBR
+  libfreerdp/core/autodetect.c                     ignore unsolicited autodetect PDUs
+  client/Android/...                               DesktopArk changes + H.264 disabled (no OpenH264,
+                                                   FFmpeg audio-only); see the "Modified by" lines
+Files added by RDD Software Inc. (Apache License 2.0):
+  channels/rdpecam/client/mf/camera_mf.c, channels/rdpecam/client/mf/CMakeLists.txt,
+  client/SDL/SDL3/sdl_overlay.cpp, client/SDL/SDL3/sdl_overlay.hpp,
+  client/SDL/SDL3/desktopark.rc
+Replaced / added assets (DesktopArk trademarks, not Apache-licensed):
+  resources/FreeRDP_Icon.svg, client/SDL/SDL3/desktopark.ico
+
+================================================================================
+guacamole-server/  —  Apache License 2.0  (guacamole-server/LICENSE, NOTICE)
+================================================================================
+Apache Guacamole
+Copyright 2020 The Apache Software Foundation
+
+This product includes software developed at
+The Apache Software Foundation (http://www.apache.org/).
+
+Upstream version: a snapshot of upstream guacamole-server main (configure.ac
+reports 1.6.1, not yet released upstream).
+
+Modified by RDD Software Inc. (changes under the Apache License 2.0); each
+modified file carries a "Modified by RDD Software Inc., 2026: ..." line:
+  src/libguac/audio.c                                assign the audio encoder from pending users,
+                                                     retry on first PCM write (speaker-audio fix)
+  src/protocols/rdp/rdp.c                            report whether an audio encoder matched
+  src/protocols/rdp/channels/rdpsnd/rdpsnd.c         dispatch SNDC_WAVE2 PDUs
+  src/protocols/rdp/channels/rdpsnd/rdpsnd-messages.c / .h   SNDC_WAVE2 handler
+Added by RDD Software Inc. (Apache License 2.0): Dockerfile.wave2
+
+================================================================================
+rdp-bridge/bridge.c, tf_freerdp.h, tf_channels.c, tf_channels.h
+  —  Apache License 2.0
+================================================================================
+Derived from FreeRDP's client/Sample (Copyright 2011 Marc-Andre Moreau;
+Copyright 2016,2018 Armin Novak; Copyright 2016,2018 Thincast Technologies GmbH).
+Modified by RDD Software Inc. into the headless in-browser bridge; each file
+carries a "Modified by RDD Software Inc., 2026: ..." line. The rest of
+rdp-bridge/ is DesktopArk code (AGPL-3.0-only).
+
+================================================================================
+rdp-bridge/wasm-decoder/  —  DesktopArk code (AGPL-3.0-only)
+================================================================================
+The built rdp-decoder.wasm (not in this repository; build with build.sh) links:
+FreeRDP codecs and WinPR (Apache-2.0), OpenSSL 3.0 libcrypto (Apache-2.0), and
+the Emscripten runtime (MIT / University of Illinois NCSA; musl libc MIT;
+libc++ Apache-2.0 WITH LLVM-exception). Whoever serves the built decoder to
+browsers distributes those components and must keep their notices.
+
+================================================================================
+Fonts
+================================================================================
+Bricolage Grotesque, Hanken Grotesk, Space Mono — SIL Open Font License 1.1.
+  Full text and per-family copyright notices in OFL.txt next to each font set:
+  web/public/fonts, desktop-windows/public/fonts.
+Ubuntu Bold (desktop-linux/assets/Ubuntu-B.ttf) — Ubuntu Font Licence 1.0,
+  Copyright 2010-2011 Canonical Ltd (desktop-linux/assets/UBUNTU-FONT-LICENCE.txt).
+
+================================================================================
+Gradle wrapper
+================================================================================
+desktop-windows/src-tauri/gen/android/gradle/wrapper/gradle-wrapper.jar and
+gradlew — Apache License 2.0, Copyright Gradle, Inc.
+
+================================================================================
+Built clients and other dependencies
+================================================================================
+Client builds bundle further third-party components (FFmpeg under LGPL-2.1,
+SDL3 under zlib, OpenSSL, FreeType, …). Their notices ship with each client:
+  desktop-windows/src-tauri/THIRD-PARTY-LICENSES.txt (+ licenses/)
+  desktop-linux/THIRD-PARTY-LICENSES.txt (+ licenses/)
+
+OpenH264 Video Codec provided by Cisco Systems, Inc. The codec is NOT included
+in this repository or in any build of it: the Windows and Linux clients download
+Cisco's binary (v2.5.0, HTTPS, pinned SHA-256) directly from Cisco on the user's
+device, and users can turn it off in the client's session options (Linux admins
+can also force it off with DESKTOPARK_OPENH264=0). The Android build contains no
+H.264 at all. Cisco's binary license is reproduced in the clients' licenses/
+folders.
+
+npm, Cargo and Go dependencies are fetched at build time under their own
+licenses, as pinned by the lockfiles in each component.

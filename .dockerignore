@@ -1,0 +1,16 @@
+# Trim the build context for the rdp-bridge image (rdp-bridge/deploy/Dockerfile,
+# built from the repo root) to just what its Dockerfile needs: FreeRDP/ + rdp-bridge/.
+# Everything else is excluded, so local .env files, node_modules and build output
+# never enter the Docker build context.
+*
+!FreeRDP
+!rdp-bridge
+
+# ...but drop build junk even inside the kept dirs
+**/.git
+**/*.o
+**/*.env
+rdp-bridge/rdp-bridge
+rdp-bridge/deploy/libs
+rdp-bridge/deploy/rdp-bridge
+rdp-bridge/wasm-decoder/build

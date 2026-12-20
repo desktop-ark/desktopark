@@ -1,0 +1,11 @@
+# Build context for web/Dockerfile. Secrets and local build output never enter it.
+node_modules
+.next
+.env
+.env.*
+!.env.example
+*.tsbuildinfo
+npm-debug.log*
+.vercel
+Dockerfile
+.dockerignore

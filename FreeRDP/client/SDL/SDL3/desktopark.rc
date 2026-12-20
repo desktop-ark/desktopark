@@ -1,0 +1,5 @@
+// Copyright 2026 RDD Software Inc. Licensed under the Apache License, Version 2.0.
+// DesktopArk application / window icon.
+// Lowest-ID icon → Windows uses it for the title bar, taskbar, and Alt+Tab.
+// SDL3 picks up the exe's icon resource for its windows automatically.
+IDI_ICON1 ICON "desktopark.ico"

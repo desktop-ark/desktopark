@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Copyright (C) 2026 RDD Software Inc.
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# DesktopArk Linux client — starter for the prebuilt bundle (release tarball).
+#
+#   ./desktopark
+#
+# Reads conn.env from ~/.config/desktopark/ (or $DESKTOPARK_CONF_DIR): copy
+# conn.env.example there and fill in your server URLs and device token.
+#
+# OpenH264 (camera H.264 encode): Cisco's binary is downloaded from Cisco on
+# first run, checked against a pinned SHA-256, and kept in
+# ~/.local/share/desktopark/openh264. Cisco's patent license only covers a copy
+# your machine downloads itself, so it is never inside this bundle. Turn it off
+# with DESKTOPARK_OPENH264=0 (environment or conn.env); everything except camera
+# H.264 still works.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+CONF="${DESKTOPARK_CONF_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/desktopark}"
+DATA="${XDG_DATA_HOME:-$HOME/.local/share}/desktopark"
+H264="$DATA/openh264"
+
+if [ ! -f "$CONF/conn.env" ]; then
+  mkdir -p "$CONF"
+  echo "DesktopArk isn't configured yet." >&2
+  echo "Copy $HERE/conn.env.example to $CONF/conn.env, fill in your server and device token, then run this again." >&2
+  exit 1
+fi
+
+openh264_off() {
+  [ "${DESKTOPARK_OPENH264:-}" = "0" ] && return 0
+  grep -Eq "^[[:space:]]*(export[[:space:]]+)?DESKTOPARK_OPENH264=[\"']?0[\"']?[[:space:]]*$" "$CONF/conn.env"
+}
+
+if openh264_off; then
+  export DESKTOPARK_OPENH264=0
+else
+  DESKTOPARK_OPENH264_DIR="$H264" "$HERE/bin/fetch-openh264.sh" \
+    || echo "warning: couldn't fetch OpenH264 from Cisco; camera H.264 is unavailable this session" >&2
+fi
+
+export LD_LIBRARY_PATH="$HERE/lib:$H264${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+cd "$CONF"   # the launcher reads conn.env from its working directory
+exec "$HERE/bin/launcher" "$@"

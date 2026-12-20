@@ -1,0 +1,409 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Path B — live RDP (WASM decode)</title>
+<style>
+  body{margin:0;background:#0b0b0f;color:#ccc;font:12px monospace}
+  #bar{padding:4px 8px;background:#111;border-bottom:1px solid #222}
+  #canvas{display:block;background:#000;image-rendering:pixelated}
+  .ok{color:#4ade80}.err{color:#ff6b6b}
+</style></head>
+<body>
+<div id="bar">status: <span id="st">connecting…</span> | frames: <span id="fr">0</span> | tiles: <span id="ti">0</span></div>
+<canvas id="canvas" width="1600" height="900"></canvas>
+<script src="rdp-decoder.js"></script>
+<script>
+const cv = document.getElementById('canvas');
+// Renderer: WebGL2 preferred — dirty regions upload straight from the wasm heap
+// (UNPACK_ROW_LENGTH strides the surface) and the shader forces alpha opaque,
+// deleting the JS copy+alpha pass. Canvas2D fallback for old browsers.
+const gl = cv.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false });
+const ctx = gl ? null : cv.getContext('2d');
+function sizeGLTexture() {
+  if (!gl) return;
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, cv.width, cv.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+}
+if (gl) {
+  const compile = (type, src) => { const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh); return sh; };
+  const prog = gl.createProgram();
+  gl.attachShader(prog, compile(gl.VERTEX_SHADER, `#version 300 es
+out vec2 uv;
+void main() {
+  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+  uv = vec2(p.x, 1.0 - p.y);
+  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}`));
+  gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, `#version 300 es
+precision mediump float;
+uniform sampler2D t; in vec2 uv; out vec4 o;
+void main() { o = vec4(texture(t, uv).rgb, 1.0); }`));
+  gl.linkProgram(prog);
+  gl.useProgram(prog);
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  sizeGLTexture();
+}
+const stEl = document.getElementById('st'), frEl = document.getElementById('fr'), tiEl = document.getElementById('ti');
+const surfaces = new Map(); // surfaceId -> {dec, w, h, mapX, mapY}
+const frameDirty = new Map(); // surfaceId -> {x0,y0,x1,y1} accumulated this frame
+const gfxCache = new Map();    // cacheSlot -> {w, h, buf(Uint8Array RGBA)}
+let curFrame = 0, frames = 0, tiles = 0, ws = null;
+let tilePtr = 0, tileCap = 0; // persistent wasm tile upload buffer
+// audio out: AudioWorklet ring-buffer player on the audio thread — main-thread
+// jank (decode bursts, tab switches) can't glitch playback. Underrun = silence;
+// backlog >350ms drops oldest. Falls back to buffer-scheduling on old browsers.
+const PCM_WORKLET = `
+registerProcessor('pcm-player', class extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.ch = 2; this.buf = null; this.cap = 0; this.r = 0; this.avail = 0; this.maxLead = 0;
+    this.port.onmessage = (e) => {
+      const d = e.data;
+      if (d && d.init) {
+        this.ch = d.ch || 2;
+        this.cap = Math.floor(sampleRate * 2);
+        this.maxLead = Math.floor(sampleRate * 0.35);
+        this.buf = new Float32Array(this.cap * this.ch);
+        this.r = 0; this.avail = 0;
+        return;
+      }
+      if (!this.buf) return;
+      const f32 = d, frames = (f32.length / this.ch) | 0;
+      const over = this.avail + frames - this.maxLead;
+      if (over > 0) { this.r = (this.r + over) % this.cap; this.avail -= over; }
+      let w = (this.r + this.avail) % this.cap;
+      for (let i = 0; i < frames; i++) {
+        for (let c = 0; c < this.ch; c++) this.buf[w * this.ch + c] = f32[i * this.ch + c];
+        w = (w + 1) % this.cap;
+      }
+      this.avail += frames;
+    };
+  }
+  process(inputs, outputs) {
+    const out = outputs[0];
+    if (!out || !out.length) return true;
+    const n = out[0].length;
+    for (let i = 0; i < n; i++) {
+      if (this.buf && this.avail > 0) {
+        for (let c = 0; c < out.length; c++) out[c][i] = this.buf[this.r * this.ch + Math.min(c, this.ch - 1)];
+        this.r = (this.r + 1) % this.cap; this.avail--;
+      } else {
+        for (let c = 0; c < out.length; c++) out[c][i] = 0;
+      }
+    }
+    return true;
+  }
+});`;
+let audioCtx = null, audioFmt = null, audioNextTime = 0;
+let pcmNode = null, workletReady = false, useWorklet = true;
+async function setupAudio() {
+  const ctx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: (audioFmt && audioFmt.rate) || 44100 });
+  audioCtx = ctx;
+  try {
+    const url = URL.createObjectURL(new Blob([PCM_WORKLET], { type: 'application/javascript' }));
+    await ctx.audioWorklet.addModule(url);
+    URL.revokeObjectURL(url);
+    pcmNode = new AudioWorkletNode(ctx, 'pcm-player', { outputChannelCount: [2] });
+    pcmNode.port.postMessage({ init: true, ch: (audioFmt && audioFmt.ch) || 2 });
+    pcmNode.connect(ctx.destination);
+    workletReady = true;
+  } catch (e) { useWorklet = false; }
+}
+function ensureAudio() {
+  if (!audioCtx) setupAudio();
+  if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+}
+// audio in (mic)
+let micStream = null, micCtx = null, micNode = null, micSource = null;
+async function startMic(rate, channels) {
+  if (micStream) return;
+  const ch = channels || 1;
+  try {
+    micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    micCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: rate });
+    micSource = micCtx.createMediaStreamSource(micStream);
+    micNode = micCtx.createScriptProcessor(4096, 1, 1);
+    micNode.onaudioprocess = (e) => {
+      if (!ws || ws.readyState !== 1) return;
+      const inp = e.inputBuffer.getChannelData(0), n = inp.length;
+      const out = new Uint8Array(1 + n * 2 * ch), view = new DataView(out.buffer);
+      out[0] = 21; let off = 1;
+      for (let i = 0; i < n; i++) { let s = Math.max(-1, Math.min(1, inp[i])); const v = s < 0 ? s * 32768 : s * 32767; for (let c = 0; c < ch; c++) { view.setInt16(off, v, true); off += 2; } }
+      ws.send(out);
+    };
+    micSource.connect(micNode); micNode.connect(micCtx.destination);
+    console.log('[mic] started', rate + 'Hz', ch + 'ch');
+  } catch (err) { console.log('[mic] denied/error:', err.message); }
+}
+function stopMic() {
+  try { if (micNode) micNode.disconnect(); if (micSource) micSource.disconnect(); if (micStream) micStream.getTracks().forEach(t => t.stop()); if (micCtx) micCtx.close(); } catch {}
+  micStream = micCtx = micNode = micSource = null; console.log('[mic] stopped');
+}
+function markDirty(id, x0, y0, x1, y1) {
+  if (x1 <= x0 || y1 <= y0) return;
+  const d = frameDirty.get(id);
+  if (!d) frameDirty.set(id, { x0, y0, x1, y1 });
+  else { d.x0 = Math.min(d.x0, x0); d.y0 = Math.min(d.y0, y0); d.x1 = Math.max(d.x1, x1); d.y1 = Math.max(d.y1, y1); }
+}
+const CODEC_PROGRESSIVE = 9, CODEC_CLEARCODEC = 8, CODEC_UNCOMPRESSED = 0;
+
+// The session token, forwarded from OUR page URL. It authorizes both the relay
+// hop and the bridge service, is single-use, and must be passed through rather
+// than re-minted here.
+//
+// PREFER THE FRAGMENT: a URL fragment is never sent to a server — it stays out
+// of the request line, access logs, and the Referer header — so the web app
+// should open the viewer as .../bridge/#token=<JWE>. The ?token= form is still
+// read for compatibility with minters that have not switched yet; it is exactly
+// as authenticated, just more exposed in transit.
+function sessionToken() {
+  const frag = new URLSearchParams(location.hash.replace(/^#/, '')).get('token');
+  if (frag) return frag;
+  return new URLSearchParams(location.search).get('token');
+}
+
+// Session WebSocket URL. Three things it has to get right in production:
+//  - wss when the page is https (a ws:// upgrade from an https page is blocked);
+//  - the SAME directory the viewer was served from, so behind the relay's
+//    /bridge prefix the socket lands on /bridge/ and not the site root;
+//  - NO token in the query string. The token rides in Sec-WebSocket-Protocol
+//    instead (see openSessionWs) — the only header a browser WebSocket can set.
+function sessionWsUrl() {
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  // Directory of the current document: "/bridge/viewer.html" -> "/bridge/".
+  const dir = location.pathname.replace(/[^/]*$/, '');
+  return proto + '//' + location.host + dir;
+}
+
+// Open the session socket, carrying the token as a WebSocket subprotocol rather
+// than a query parameter. A JWE is base64url segments joined by "." — all valid
+// RFC 7230 token characters, so it is a legal subprotocol value. Both the relay
+// and bridge-service read this header and fall back to ?token= for older peers.
+function openSessionWs() {
+  const token = sessionToken();
+  return token
+    ? new WebSocket(sessionWsUrl(), ['desktopark.token.' + token])
+    : new WebSocket(sessionWsUrl());
+}
+
+let batchMode = false; // flips on ServerHello(40): messages arrive length-prefixed, batched per frame
+RdpDecoder().then((mod) => {
+  stEl.textContent = 'decoder ready, connecting WS…';
+  ws = openSessionWs();
+  ws.binaryType = 'arraybuffer';
+  // ClientHello (proto v2): tells the service we understand batched frames +
+  // that we'll send frame-acks. Old services just forward it; the bridge ignores it.
+  ws.onopen = () => { stEl.textContent = 'live'; stEl.className = 'ok'; ws.send(new Uint8Array([24, 2])); };
+  ws.onclose = () => { stEl.textContent = 'disconnected'; stEl.className = 'err'; };
+  ws.onmessage = (ev) => {
+    const bytes = new Uint8Array(ev.data);
+    if (!batchMode) {
+      if (bytes[0] === 40) { batchMode = bytes[1] >= 2; return; } // ServerHello
+      handle(mod, new DataView(ev.data), bytes);
+      return;
+    }
+    const dv = new DataView(ev.data);
+    let off = 0;
+    while (off + 4 <= bytes.length) {
+      const len = dv.getUint32(off, true);
+      handle(mod, new DataView(ev.data, off + 4, len), bytes.subarray(off + 4, off + 4 + len));
+      off += 4 + len;
+    }
+  };
+});
+
+function handle(mod, dv, bytes) {
+  const type = dv.getUint8(0);
+  switch (type) {
+    case 1: { // CreateSurface
+      const id = dv.getUint16(1, true), w = dv.getUint16(3, true), h = dv.getUint16(5, true);
+      const old = surfaces.get(id); if (old) mod._dec_surface_free(old.dec);
+      const hnd = mod._dec_surface_new(id, w, h);
+      surfaces.set(id, { dec: hnd, w, h, mapX: 0, mapY: 0 });
+      if (id === 0) { cv.width = w; cv.height = h; sizeGLTexture(); }
+      break;
+    }
+    case 2: { // MapToOutput
+      const id = dv.getUint16(1, true), x = dv.getUint32(3, true), y = dv.getUint32(7, true);
+      const s = surfaces.get(id); if (s) { s.mapX = x; s.mapY = y; }
+      break;
+    }
+    case 3: { // SurfaceCommand (tile)
+      const id = dv.getUint16(1, true), codec = dv.getUint16(3, true);
+      const left = dv.getUint16(5, true), top = dv.getUint16(7, true);
+      const w = dv.getUint16(9, true), h = dv.getUint16(11, true);
+      const format = dv.getUint32(13, true);
+      const data = bytes.subarray(17);
+      const s = surfaces.get(id); if (!s) break;
+      // persistent wasm-side upload buffer (grown on demand) — no per-tile malloc/free
+      if (data.length > tileCap) { if (tilePtr) mod._dec_free(tilePtr); tileCap = Math.max(data.length, 65536); tilePtr = mod._dec_malloc(tileCap); }
+      mod.HEAPU8.set(data, tilePtr);
+      if (codec === CODEC_PROGRESSIVE) {
+        mod._dec_surface_progressive(s.dec, tilePtr, data.length, curFrame);
+        markDirty(id, mod._dec_surface_dx0(s.dec), mod._dec_surface_dy0(s.dec), mod._dec_surface_dx1(s.dec), mod._dec_surface_dy1(s.dec));
+      } else if (codec === CODEC_CLEARCODEC) {
+        mod._dec_surface_clear(s.dec, tilePtr, data.length, left, top, w, h);
+        markDirty(id, left, top, left + w, top + h);
+      } else if (codec === CODEC_UNCOMPRESSED) {
+        mod._dec_surface_uncompressed(s.dec, tilePtr, data.length, left, top, w, h, format);
+        markDirty(id, left, top, left + w, top + h);
+      }
+      tiles++; tiEl.textContent = tiles;
+      break;
+    }
+    case 4: curFrame = dv.getUint32(1, true); break;          // StartFrame
+    case 5: { // EndFrame -> paint only the regions that changed this frame
+      const dirty = frameDirty.size > 0;
+      for (const [id, r] of frameDirty) { const s = surfaces.get(id); if (s) blitRegion(mod, s, r); }
+      frameDirty.clear();
+      if (dirty && gl) { gl.viewport(0, 0, cv.width, cv.height); gl.drawArrays(gl.TRIANGLES, 0, 3); }
+      frames++; frEl.textContent = frames;
+      // Frame-ack: painted -> tell the bridge, which acks the RDP server. Ack
+      // timing is the flow-control signal that adapts the server's frame rate
+      // to what we actually consume (native-client behavior).
+      if (ws && ws.readyState === 1) {
+        const a = new Uint8Array(5); a[0] = 22;
+        new DataView(a.buffer).setUint32(1, dv.getUint32(1, true), true);
+        ws.send(a);
+      }
+      break;
+    }
+    case 6: { const id = dv.getUint16(1, true); const s = surfaces.get(id); if (s) { mod._dec_surface_free(s.dec); surfaces.delete(id); } break; }
+    case 7: { // SolidFill: surfaceId, B,G,R,XA, count, rects[]
+      const id = dv.getUint16(1, true), b = dv.getUint8(3), g = dv.getUint8(4), r = dv.getUint8(5), count = dv.getUint16(7, true);
+      const s = surfaces.get(id); if (!s) break;
+      const fb = mod._dec_surface_fb(s.dec), heap = mod.HEAPU8;
+      for (let i = 0; i < count; i++) {
+        const o = 9 + i * 8, l = dv.getUint16(o, true), t = dv.getUint16(o + 2, true), rt = dv.getUint16(o + 4, true), bt = dv.getUint16(o + 6, true);
+        for (let y = t; y < bt; y++) { let p = fb + (y * s.w + l) * 4; for (let x = l; x < rt; x++) { heap[p] = r; heap[p + 1] = g; heap[p + 2] = b; heap[p + 3] = 255; p += 4; } }
+        markDirty(id, l, t, rt, bt);
+      }
+      break;
+    }
+    case 8: { // SurfaceToCache: surfaceId, cacheSlot, rectSrc -> stash pixels
+      const id = dv.getUint16(1, true), slot = dv.getUint16(3, true);
+      const l = dv.getUint16(5, true), t = dv.getUint16(7, true), rt = dv.getUint16(9, true), bt = dv.getUint16(11, true);
+      const s = surfaces.get(id), w = rt - l, h = bt - t; if (!s || w <= 0 || h <= 0) break;
+      const fb = mod._dec_surface_fb(s.dec), heap = mod.HEAPU8, buf = new Uint8Array(w * h * 4);
+      for (let y = 0; y < h; y++) { const src = fb + ((t + y) * s.w + l) * 4; buf.set(heap.subarray(src, src + w * 4), y * w * 4); }
+      gfxCache.set(slot, { w, h, buf });
+      break;
+    }
+    case 9: { // CacheToSurface: cacheSlot, surfaceId, destPts[] -> blit cached pixels
+      const slot = dv.getUint16(1, true), id = dv.getUint16(3, true), count = dv.getUint16(5, true);
+      const c = gfxCache.get(slot), s = surfaces.get(id); if (!c || !s) break;
+      const fb = mod._dec_surface_fb(s.dec), heap = mod.HEAPU8;
+      for (let i = 0; i < count; i++) {
+        const x = dv.getUint16(7 + i * 4, true), y = dv.getUint16(9 + i * 4, true);
+        for (let row = 0; row < c.h; row++) { const dst = fb + ((y + row) * s.w + x) * 4; heap.set(c.buf.subarray(row * c.w * 4, (row + 1) * c.w * 4), dst); }
+        markDirty(id, x, y, x + c.w, y + c.h);
+      }
+      break;
+    }
+    case 41: { // Error(utf8): the service says why the session failed
+      const msg = new TextDecoder().decode(bytes.subarray(1));
+      stEl.textContent = msg; stEl.className = 'err';
+      console.error('[bridge]', msg);
+      break;
+    }
+    case 32: { startMic(dv.getUint32(1, true), dv.getUint16(5, true)); break; }
+    case 33: { stopMic(); break; }
+    case 30: { audioFmt = { rate: dv.getUint32(1, true), ch: dv.getUint16(5, true), bits: dv.getUint16(7, true) }; if (pcmNode) pcmNode.port.postMessage({ init: true, ch: audioFmt.ch || 2 }); break; }
+    case 31: { // AudioData: interleaved 16-bit LE PCM -> audio-thread ring buffer
+      if (!audioFmt || !audioCtx) break;
+      const ch = audioFmt.ch || 2, frames = Math.floor(((dv.byteLength - 1) / 2) / ch);
+      if (frames <= 0) break;
+      if (workletReady && pcmNode) {
+        const f32 = new Float32Array(frames * ch);
+        for (let i = 0; i < frames * ch; i++) f32[i] = dv.getInt16(1 + i * 2, true) / 32768;
+        pcmNode.port.postMessage(f32, [f32.buffer]);
+      } else if (!useWorklet) { // legacy fallback: schedule an AudioBuffer
+        if (audioNextTime - audioCtx.currentTime > 0.4) break;
+        const buf = audioCtx.createBuffer(ch, frames, audioFmt.rate);
+        for (let c = 0; c < ch; c++) { const out = buf.getChannelData(c); for (let i = 0; i < frames; i++) out[i] = dv.getInt16(1 + (i * ch + c) * 2, true) / 32768; }
+        const s = audioCtx.createBufferSource(); s.buffer = buf; s.connect(audioCtx.destination);
+        const t = Math.max(audioCtx.currentTime + 0.06, audioNextTime); s.start(t); audioNextTime = t + buf.duration;
+      }
+      break;
+    }
+    case 12: { // SurfaceToSurface: copy a rect from src surface to dest at destPts
+      const idSrc = dv.getUint16(1, true), idDst = dv.getUint16(3, true);
+      const l = dv.getUint16(5, true), t = dv.getUint16(7, true), rt = dv.getUint16(9, true), bt = dv.getUint16(11, true), count = dv.getUint16(13, true);
+      const src = surfaces.get(idSrc), dst = surfaces.get(idDst), w = rt - l, h = bt - t; if (!src || !dst || w <= 0 || h <= 0) break;
+      const heap = mod.HEAPU8, srcFb = mod._dec_surface_fb(src.dec), tmp = new Uint8Array(w * h * 4);
+      for (let y = 0; y < h; y++) { const s0 = srcFb + ((t + y) * src.w + l) * 4; tmp.set(heap.subarray(s0, s0 + w * 4), y * w * 4); }
+      const dstFb = mod._dec_surface_fb(dst.dec);
+      for (let i = 0; i < count; i++) {
+        const x = dv.getUint16(15 + i * 4, true), y = dv.getUint16(17 + i * 4, true);
+        for (let row = 0; row < h; row++) { const d0 = dstFb + ((y + row) * dst.w + x) * 4; heap.set(tmp.subarray(row * w * 4, (row + 1) * w * 4), d0); }
+        markDirty(idDst, x, y, x + w, y + h);
+      }
+      break;
+    }
+  }
+}
+
+// Paint only the changed sub-rectangle of a surface (region-aware — cheap).
+// Scratch buffer reused across frames; copy + alpha-force in one u32 pass.
+let blitBuf = null;
+function blitRegion(mod, s, r) {
+  const x0 = Math.max(0, r.x0), y0 = Math.max(0, r.y0);
+  const x1 = Math.min(s.w, r.x1), y1 = Math.min(s.h, r.y1);
+  const w = x1 - x0, h = y1 - y0;
+  if (w <= 0 || h <= 0) return;
+  const fb = mod._dec_surface_fb(s.dec);
+  if (gl) { // upload straight from the wasm heap; shader forces alpha
+    const dx = s.mapX + x0, dy = s.mapY + y0;
+    if (dx >= cv.width || dy >= cv.height) return;
+    const cw = Math.min(w, cv.width - dx), chh = Math.min(h, cv.height - dy);
+    if (cw <= 0 || chh <= 0) return;
+    gl.pixelStorei(gl.UNPACK_ROW_LENGTH, s.w);
+    gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, x0);
+    gl.pixelStorei(gl.UNPACK_SKIP_ROWS, y0);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, dx, dy, cw, chh, gl.RGBA, gl.UNSIGNED_BYTE, mod.HEAPU8.subarray(fb, fb + s.w * s.h * 4));
+    return;
+  }
+  if (!blitBuf || blitBuf.byteLength < w * h * 4) blitBuf = new ArrayBuffer(w * h * 4);
+  const dst32 = new Uint32Array(blitBuf, 0, w * h);
+  const heap32 = new Uint32Array(mod.HEAPU8.buffer); // re-derive: wasm heap can grow
+  const fbw = fb >> 2;
+  for (let y = 0; y < h; y++) {
+    const src = fbw + (y0 + y) * s.w + x0, d = y * w;
+    for (let x = 0; x < w; x++) dst32[d + x] = heap32[src + x] | 0xff000000; // force opaque
+  }
+  ctx.putImageData(new ImageData(new Uint8ClampedArray(blitBuf, 0, w * h * 4), w, h), s.mapX + x0, s.mapY + y0);
+}
+
+/* ---- input: canvas events -> RDP (via fanout -> bridge) ---- */
+function u16(v) { return [v & 0xff, (v >> 8) & 0xff]; }
+function sendMouse(flags, x, y) { if (ws && ws.readyState === 1) ws.send(new Uint8Array([10, ...u16(flags), ...u16(x), ...u16(y)])); }
+function sendKey(flags, sc) { if (ws && ws.readyState === 1) ws.send(new Uint8Array([11, ...u16(flags), ...u16(sc)])); }
+function coords(e) {
+  const r = cv.getBoundingClientRect();
+  const x = Math.round((e.clientX - r.left) * (cv.width / r.width));
+  const y = Math.round((e.clientY - r.top) * (cv.height / r.height));
+  return [Math.max(0, Math.min(cv.width - 1, x)), Math.max(0, Math.min(cv.height - 1, y))];
+}
+const PTR = { MOVE: 0x0800, DOWN: 0x8000, B1: 0x1000, B2: 0x2000, B3: 0x4000, WHEEL: 0x0200, WNEG: 0x0100 };
+const BTN = { 0: PTR.B1, 1: PTR.B3, 2: PTR.B2 }; // DOM left/middle/right -> RDP
+let lastMove = 0;
+cv.addEventListener('mousemove', (e) => { const t = performance.now(); if (t - lastMove < 16) return; lastMove = t; const [x, y] = coords(e); sendMouse(PTR.MOVE, x, y); });
+cv.addEventListener('mousedown', (e) => { e.preventDefault(); cv.focus(); ensureAudio(); const [x, y] = coords(e); sendMouse(PTR.DOWN | (BTN[e.button] || PTR.B1), x, y); });
+cv.addEventListener('mouseup', (e) => { e.preventDefault(); const [x, y] = coords(e); sendMouse(BTN[e.button] || PTR.B1, x, y); });
+cv.addEventListener('contextmenu', (e) => e.preventDefault());
+cv.addEventListener('wheel', (e) => { e.preventDefault(); const [x, y] = coords(e); let d = Math.max(-120, Math.min(120, -e.deltaY)); let f = PTR.WHEEL; if (d < 0) { f |= PTR.WNEG; d = -d; } sendMouse(f | (d & 0xff), x, y); }, { passive: false });
+
+// DOM KeyboardEvent.code -> RDP set-1 scancode
+const SC = { Escape:0x01,Digit1:0x02,Digit2:0x03,Digit3:0x04,Digit4:0x05,Digit5:0x06,Digit6:0x07,Digit7:0x08,Digit8:0x09,Digit9:0x0A,Digit0:0x0B,Minus:0x0C,Equal:0x0D,Backspace:0x0E,Tab:0x0F,KeyQ:0x10,KeyW:0x11,KeyE:0x12,KeyR:0x13,KeyT:0x14,KeyY:0x15,KeyU:0x16,KeyI:0x17,KeyO:0x18,KeyP:0x19,BracketLeft:0x1A,BracketRight:0x1B,Enter:0x1C,ControlLeft:0x1D,KeyA:0x1E,KeyS:0x1F,KeyD:0x20,KeyF:0x21,KeyG:0x22,KeyH:0x23,KeyJ:0x24,KeyK:0x25,KeyL:0x26,Semicolon:0x27,Quote:0x28,Backquote:0x29,ShiftLeft:0x2A,Backslash:0x2B,KeyZ:0x2C,KeyX:0x2D,KeyC:0x2E,KeyV:0x2F,KeyB:0x30,KeyN:0x31,KeyM:0x32,Comma:0x33,Period:0x34,Slash:0x35,ShiftRight:0x36,AltLeft:0x38,Space:0x39,CapsLock:0x3A,F1:0x3B,F2:0x3C,F3:0x3D,F4:0x3E,F5:0x3F,F6:0x40,F7:0x41,F8:0x42,F9:0x43,F10:0x44,F11:0x57,F12:0x58 };
+const SC_EXT = { ControlRight:0x1D,AltRight:0x38,NumpadEnter:0x1C,NumpadDivide:0x35,ArrowUp:0x48,ArrowLeft:0x4B,ArrowRight:0x4D,ArrowDown:0x50,Home:0x47,End:0x4F,PageUp:0x49,PageDown:0x51,Insert:0x52,Delete:0x53,MetaLeft:0x5B,MetaRight:0x5C };
+function mapKey(code) { if (code in SC) return { sc: SC[code], ext: false }; if (code in SC_EXT) return { sc: SC_EXT[code], ext: true }; return null; }
+const KBD_RELEASE = 0x8000, KBD_EXT = 0x0100;
+window.addEventListener('keydown', (e) => { const m = mapKey(e.code); if (!m) return; e.preventDefault(); sendKey(m.ext ? KBD_EXT : 0, m.sc); });
+window.addEventListener('keyup', (e) => { const m = mapKey(e.code); if (!m) return; e.preventDefault(); sendKey(KBD_RELEASE | (m.ext ? KBD_EXT : 0), m.sc); });
+cv.tabIndex = 0;
+</script>
+</body>
+</html>

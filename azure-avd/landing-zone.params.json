@@ -1,0 +1,38 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "namePrefix": {
+      "value": "avd"
+    },
+    "location": {
+      "value": "eastus"
+    },
+    "hostPoolType": {
+      "value": "Pooled"
+    },
+    "loadBalancerType": {
+      "value": "BreadthFirst"
+    },
+    "maxSessionLimit": {
+      "value": 2
+    },
+    "workspaceFriendlyName": {
+      "value": "DesktopArk"
+    },
+    "desktopUserPrincipalIds": {
+      "comment": "Entra OBJECT IDs (not UPNs). Get one with: az ad user show --id someone@yourdomain.com --query id -o tsv",
+      "value": []
+    },
+    "principalsAreUsers": {
+      "value": true
+    },
+    "tags": {
+      "value": {
+        "env": "dev",
+        "owner": "your-team",
+        "costCenter": "your-cost-center"
+      }
+    }
+  }
+}

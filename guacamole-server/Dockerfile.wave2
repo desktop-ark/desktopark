@@ -1,0 +1,79 @@
+# Copyright 2026 RDD Software Inc. — Apache-2.0 (same as guacamole-server)
+# Patched guacd (upstream 1.6.1-dev snapshot) + SNDC_WAVE2 speaker-audio fix.
+#
+# Builds ONLY guacd, against the distro's packaged FreeRDP 2.x (the same FreeRDP
+# the host already runs) — no FreeRDP-from-source, no GitHub clones. The base
+# image + apt pins make this reproducible: this file + the patched source tree
+# are the entire recipe.
+#
+# Build (context = this guacamole-server dir):
+#   docker build -f Dockerfile.wave2 -t guacd:wave2 .
+#
+# Run (publish on loopback so the native systemd relay reaches it unchanged):
+#   docker run -d --name guacd-wave2 --restart unless-stopped \
+#       -p 127.0.0.1:4822:4822 guacd:wave2
+#
+# Single-stage on purpose: the -dev packages pull in their runtime libs, so the
+# image is guaranteed to have everything guacd needs at runtime (no hand-listing
+# of t64 package names). Bigger image, zero guesswork.
+
+# Ubuntu 24.04 (noble) → FreeRDP 2.11.5, matching the host. Either base needs the
+# small autotools fix applied below (guacd 1.5.5's build files predate current
+# libtoolize), so we use 24.04 to keep the container's FreeRDP identical to the host.
+FROM ubuntu:24.04
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    LD_LIBRARY_PATH=/usr/local/lib
+
+# Build toolchain + dev headers. Only RDP's deps are installed (freerdp2-dev),
+# so configure builds the RDP protocol; VNC/SSH/telnet are intentionally omitted
+# (our path is RDP-only). Add libvncserver-dev / libssh2-1-dev / libtelnet-dev
+# here to re-enable those protocols.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential autoconf automake libtool pkg-config ca-certificates \
+        libcairo2-dev libjpeg-dev libpng-dev libossp-uuid-dev \
+        freerdp2-dev libpango1.0-dev libssl-dev libwebp-dev libvorbis-dev \
+        netcat-openbsd \
+    && rm -rf /var/lib/apt/lists/*
+
+# Patched guacamole-server source (this build context)
+COPY . /src
+WORKDIR /src
+
+# Three pre-build fixes, all from a Windows checkout of guacd 1.5.5:
+#
+# 1. CRLF -> LF. autotools otherwise bakes a trailing \r into the AC_CONFIG_FILES
+#    names ("Makefile\r"), so config.status can't find "Makefile.in"; and Perl
+#    shebangs become "#!/usr/bin/perl\r" (bad interpreter). Normalize first.
+# 2. Lost executable bits. Windows git doesn't preserve +x, so the in-tree
+#    code-generator scripts (plugins/*.pl) aren't runnable and make fails with
+#    "Permission denied" (exit 126). Restore +x on the scripts make invokes.
+# 3. Macro-dir conflict. configure.ac's singular AC_CONFIG_MACRO_DIR plus a
+#    legacy ACLOCAL_AMFLAGS makes modern libtoolize abort. Promote to the plural
+#    AC_CONFIG_MACRO_DIRS (which aclocal reads) and drop the redundant flags.
+RUN find . -type f \( -name '*.ac' -o -name '*.am' -o -name '*.m4' -o -name '*.sh' -o -name '*.pl' -o -name '*.in' -o -name '*.c' -o -name '*.h' \) -exec sed -i 's/\r$//' {} + \
+    && find . \( -name '*.pl' -o -name '*.sh' \) -exec chmod +x {} + \
+    && sed -i 's/AC_CONFIG_MACRO_DIR(\[m4\])/AC_CONFIG_MACRO_DIRS([m4])/' configure.ac \
+    && find . -name Makefile.am -exec sed -i '/^ACLOCAL_AMFLAGS[[:space:]]*=/d' {} + \
+    && autoreconf -fi \
+    && ./configure --prefix=/usr/local \
+    && make -j"$(nproc)" \
+    && make install \
+    && ldconfig
+
+EXPOSE 4822
+
+# guacd parses whatever the REMOTE DESKTOP sends it (that is its whole job), in C,
+# against FreeRDP. It has no business doing that as root just because 4822 is
+# above 1024 and needs no privilege at all.
+RUN useradd --system --no-create-home --shell /usr/sbin/nologin guacd
+USER guacd
+
+# -b 0.0.0.0 so the published port works; keep the run mapped to LOOPBACK
+# (-p 127.0.0.1:4822:4822) — guacd has NO authentication of its own, so anything
+# that can reach this port can drive an RDP session with its own credentials.
+#
+# -L info: do NOT raise this to debug/trace on a live box. The connect handshake
+# carries the session password, and the higher levels log protocol detail.
+# -f keeps guacd in the foreground as PID 1.
+ENTRYPOINT ["/usr/local/sbin/guacd", "-b", "0.0.0.0", "-L", "info", "-f"]

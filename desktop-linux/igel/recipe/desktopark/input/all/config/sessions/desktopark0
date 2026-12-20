@@ -1,0 +1,81 @@
+#!/bin/bash
+# DesktopArk session starter (referenced by data/config/config.param — the
+# filename must be <session_name><instance>, i.e. desktopark0).
+#
+# Layout on the device:
+#   /services/desktopark/opt/desktopark/{bin,lib,assets}  (read-only app payload)
+#   /services_rw/desktopark/                              (writable: conn.env, OpenH264, logs)
+# DESKTOPARK_PREFIX is EMPTY on a device — these are the real IGEL paths. It
+# exists so this exact script can also run on a workstation against a staged
+# copy (igel/run-prod-sim.sh), instead of maintaining a second "simulation"
+# launcher that drifts from what devices actually execute.
+PREFIX="${DESKTOPARK_PREFIX:-}"
+APP=$PREFIX/services/desktopark/opt/desktopark
+RW=$PREFIX/services_rw/desktopark
+
+# The launcher prepends its own (dev-layout) vendored dirs, which don't exist
+# here — harmless. The bundle libs come from us; the Cisco-CDN OpenH264 dir is
+# added below, after conn.env is in place (it can switch OpenH264 off).
+export LD_LIBRARY_PATH="$APP/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
+# This build offers BOTH Direct (LAN) and Relay. Relay is SERVER-BROKERED: the
+# device presents its scoped, revocable DESKTOPARK_DEVICE_TOKEN to the mint
+# endpoint and the SERVER signs the 60s tunnel token — so the fleet HMAC secret
+# NEVER lives on the device. The WSS relay URL + mint URL come from conn.env or
+# are compiled into the launcher at build time (DESKTOPARK_RELAY_URL /
+# DESKTOPARK_MINT_URL); the device token is the ONLY secret, delivered to the writable partition by UMS as
+# conn.env — never inside the signed .ipkg.
+#
+# To pin a device to Direct-only (no relay, no token), uncomment:
+# export DESKTOPARK_DIRECT_ONLY=1
+
+# launcher reads conn.env from $PWD first — the writable partition is where the
+# UMS-managed config lands: DESKTOPARK_DEVICE_TOKEN (the only secret) plus
+# optional RDP_HOST/RDP_PORT/RDP_USER prefills. It must NEVER contain
+# TUNNEL_HMAC_SECRET or RDP_PASS (relay is brokered; the password is typed).
+#
+# DELIVERY RACE (seen in the field): UMS file transfer into
+# /services_rw during boot can land BEFORE the app partition mounts — the file
+# is then shadowed by the mount and invisible. /wfs delivery is boot-proven
+# (the SDK certs ride it), so /wfs/desktopark/conn.env is ALSO accepted (deploy
+# via UMS with owner `user`, owner-read). The launcher reads it IN PLACE when
+# the rw partition has no readable conn.env (rw wins when both exist) — no copy
+# here: copying ran as the SESSION user against a root-created partition, so a
+# permission problem failed silently and looked exactly like a missing token.
+# Which config the launcher actually used is in its own [config] log line.
+if [ -f /wfs/desktopark/conn.env ]; then
+  echo "[starter] /wfs/desktopark/conn.env present ($(stat -c '%U:%G %a' /wfs/desktopark/conn.env 2>/dev/null))"
+else
+  echo "[starter] no /wfs/desktopark/conn.env"
+fi
+cd "$RW"
+
+# OpenH264 (Cisco CDN binary) is ON unless DESKTOPARK_OPENH264=0 (UMS env or
+# conn.env). Cisco's binary license requires that it can be switched off; off =
+# no fetch and not on the loader path. Exported so the launcher shows its own
+# per-user toggle as locked off. The launcher toggle can also turn it off.
+# Check the SAME config the launcher will use: the first readable of the rw
+# conn.env and /wfs (see the delivery-race note above).
+CONF=""
+for c in conn.env /wfs/desktopark/conn.env; do
+  if [ -r "$c" ]; then CONF="$c"; break; fi
+done
+if [ "${DESKTOPARK_OPENH264:-}" != "0" ] && [ -n "$CONF" ] \
+   && grep -Eq "^[[:space:]]*(export[[:space:]]+)?DESKTOPARK_OPENH264=[\"']?0[\"']?[[:space:]]*$" "$CONF"; then
+  export DESKTOPARK_OPENH264=0
+fi
+if [ "${DESKTOPARK_OPENH264:-}" != "0" ]; then
+  # One-shot fetch normally runs at boot (systemd); run again here in case the
+  # device had no network then — it also re-verifies the pinned SHA-256 of an
+  # existing copy. Non-fatal: without it camera encode fails loud, rest works.
+  "$APP/bin/fetch-openh264.sh" || true
+  export LD_LIBRARY_PATH="$APP/lib:$RW/openh264${LD_LIBRARY_PATH#"$APP/lib"}"
+fi
+
+# conn.env carries DESKTOPARK_DEVICE_TOKEN, and there is no keychain on IGEL to
+# hide it in — the file mode IS the protection. UMS pushes the file and may reset
+# its mode, so re-tighten on every session start rather than trusting the push.
+# The launcher warns loudly if this somehow didn't take.
+[ -f conn.env ] && chmod 600 conn.env 2>/dev/null
+
+exec "$APP/bin/launcher"

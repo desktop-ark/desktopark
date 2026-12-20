@@ -1,0 +1,45 @@
+[package]
+name = "freerdp-conn"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+publish = false
+
+[[bin]]
+name = "conn"
+path = "src/bin/conn.rs"
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "time"] }
+# QUIC leg for the relay hop (experimental A/B vs WSS; the QUIC relay server is not in this repo). quinn needs a
+# rustls crypto provider; ring is the lighter one but IS a C build dep — the
+# one exception to this crate's no-C-toolchain rule, accepted for the A/B.
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring", "log"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+sha2 = "0.10"
+tokio-tungstenite = { version = "0.24", features = ["native-tls"] }
+native-tls = "0.2"
+futures-util = "0.3"
+# Pure-Rust crypto backend (RustCrypto hmac/sha2) — no ring / aws-lc / C toolchain.
+jsonwebtoken = { version = "10.4", default-features = false, features = ["rust_crypto"] }
+serde = { version = "1", features = ["derive"] }
+uuid = { version = "1", features = ["v4"] }
+# Default features minus the wgpu backend, plus glow: the launcher's animated
+# ocean is a GL paint callback (egui_glow), and shipping both render backends
+# to IGEL is dead weight.
+eframe = { version = "0.34.3", default-features = false, features = [
+    "accesskit",
+    "default_fonts",
+    "glow",
+    "wayland",
+    "x11",
+] }
+dirs = "6.0.0"
+serde_json = "1.0.150"
+# MFA enrollment QR: the lease route returns a PNG data URL, which we decode and
+# paint as a texture. NOT new weight — eframe/arboard already pull both at these
+# exact versions with image's "png" feature on; these lines only make the
+# existing dependency usable directly. default-features=false keeps it that way
+# (no jpeg/gif/webp decoders dragged in behind them).
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png"] }

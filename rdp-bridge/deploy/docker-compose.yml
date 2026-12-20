@@ -1,0 +1,37 @@
+# Isolated WASM RDP route. Completely separate from guacd/relay — its own
+# container, own port, own lifecycle. Bring it up/down without touching anything
+# else: `docker compose up -d` / `docker compose down`.
+services:
+  rdp-bridge-wasm:
+    build:
+      # context = repo root (needs FreeRDP/ + rdp-bridge/ to build from source)
+      context: ../..
+      dockerfile: rdp-bridge/deploy/Dockerfile
+    container_name: rdp-bridge-wasm
+    restart: unless-stopped
+    # host networking so the bridge reaches the Windows RDP hosts on the LAN
+    # directly (same reachability guacd already has). Serves the WS on :8090.
+    network_mode: host
+    environment:
+      PORT: "8090"
+      # Loopback only: network_mode host means 0.0.0.0 would publish this on the
+      # box's public interface, bypassing nginx and the relay's token checks.
+      BRIDGE_BIND: "127.0.0.1"
+      BRIDGE_MAX_FPS: "30"
+      RDP_SIZE: "1600x900"
+      # Token auth (prod): same JWE key as the relay. Tokens carry host+creds and
+      # are verified by BOTH the relay and this service. Required — the service
+      # refuses to start unless this or an explicit dev mode is configured.
+      TUNNEL_ENC_KEY: ${TUNNEL_ENC_KEY:-}
+      BRIDGE_MAX_SESSIONS: ${BRIDGE_MAX_SESSIONS:-25}
+      # DEV ONLY, both explicitly gated (see bridge.env.example). Unset by default:
+      # BRIDGE_ALLOW_ENV_TARGET=1 makes every tokenless connection an RDP session
+      # with the creds below, and BRIDGE_ALLOW_DEV_JWS=1 accepts tokens carrying
+      # credentials in the URL.
+      BRIDGE_ALLOW_ENV_TARGET: ${BRIDGE_ALLOW_ENV_TARGET:-}
+      BRIDGE_ALLOW_DEV_JWS: ${BRIDGE_ALLOW_DEV_JWS:-}
+      TUNNEL_HMAC_SECRET: ${TUNNEL_HMAC_SECRET:-}
+      RDP_HOST: ${RDP_HOST:-}
+      RDP_PORT: ${RDP_PORT:-3389}
+      RDP_USER: ${RDP_USER:-}
+      RDP_PASS: ${RDP_PASS:-}

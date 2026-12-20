@@ -1,0 +1,109 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2018-05-01/subscriptionDeploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "_generator": {
+      "name": "bicep",
+      "version": "0.46.1.21595",
+      "templateHash": "4832836083255639541"
+    }
+  },
+  "parameters": {
+    "offerName": {
+      "type": "string",
+      "defaultValue": "Desktopark AVD Management",
+      "metadata": {
+        "description": "Name the customer will see for this delegation in their portal."
+      }
+    },
+    "offerDescription": {
+      "type": "string",
+      "defaultValue": "Lets Desktopark inventory, power-manage and provision Azure Virtual Desktop resources in this subscription.",
+      "metadata": {
+        "description": "Description shown alongside the delegation in the customer portal."
+      }
+    },
+    "managedByTenantId": {
+      "type": "string",
+      "metadata": {
+        "description": "OUR Entra tenant ID -- the tenant being granted access."
+      }
+    },
+    "principalId": {
+      "type": "string",
+      "metadata": {
+        "description": "Object ID of the identity in OUR tenant that receives access.\n\nStrongly prefer an Entra GROUP over an individual user or service principal:\nadding or removing staff is then a group membership change on our side, with no\ncustomer-side redeployment. Lighthouse grants are per-principal and updating them\nmeans the customer redeploys.\n"
+      }
+    },
+    "principalDisplayName": {
+      "type": "string",
+      "defaultValue": "Desktopark Platform",
+      "metadata": {
+        "description": "Label shown to the customer for the principal above. Make it recognisable -- they will audit it."
+      }
+    },
+    "roleDefinitionIds": {
+      "type": "array",
+      "defaultValue": [
+        "082f0a83-3be5-4ba1-904c-961cca79b387",
+        "9980e02c-c2be-4d73-94e8-173b1dc7cf3c",
+        "acdd72a7-3385-48ef-bd42-f606fba81ae7"
+      ],
+      "metadata": {
+        "description": "Built-in role definition IDs granted at subscription scope.\n\nDefaults are the least-privilege set for AVD management:\n  * Desktop Virtualization Contributor -- host pools, app groups, workspaces\n  * Virtual Machine Contributor        -- create / start / stop session hosts\n  * Reader                             -- see everything else for inventory\n\nVERIFY these GUIDs against Microsoft's built-in roles list before publishing to\na real customer. A wrong GUID fails the deployment on the customer's screen,\nwhich is the worst possible first impression.\n\nLighthouse forbids Owner, and any role with write access to role assignments,\nfrom being delegated -- so this set cannot be widened much even if we wanted to.\n"
+      }
+    }
+  },
+  "variables": {
+    "copy": [
+      {
+        "name": "authorizations",
+        "count": "[length(parameters('roleDefinitionIds'))]",
+        "input": {
+          "principalId": "[parameters('principalId')]",
+          "principalIdDisplayName": "[parameters('principalDisplayName')]",
+          "roleDefinitionId": "[parameters('roleDefinitionIds')[copyIndex('authorizations')]]"
+        }
+      }
+    ],
+    "registrationName": "[guid(parameters('offerName'), parameters('managedByTenantId'), parameters('principalId'))]"
+  },
+  "resources": [
+    {
+      "type": "Microsoft.ManagedServices/registrationDefinitions",
+      "apiVersion": "2022-10-01",
+      "name": "[variables('registrationName')]",
+      "properties": {
+        "registrationDefinitionName": "[parameters('offerName')]",
+        "description": "[parameters('offerDescription')]",
+        "managedByTenantId": "[parameters('managedByTenantId')]",
+        "authorizations": "[variables('authorizations')]"
+      }
+    },
+    {
+      "type": "Microsoft.ManagedServices/registrationAssignments",
+      "apiVersion": "2022-10-01",
+      "name": "[variables('registrationName')]",
+      "properties": {
+        "registrationDefinitionId": "[subscriptionResourceId('Microsoft.ManagedServices/registrationDefinitions', variables('registrationName'))]"
+      },
+      "dependsOn": [
+        "[subscriptionResourceId('Microsoft.ManagedServices/registrationDefinitions', variables('registrationName'))]"
+      ]
+    }
+  ],
+  "outputs": {
+    "delegatedSubscriptionId": {
+      "type": "string",
+      "value": "[subscription().subscriptionId]"
+    },
+    "registrationDefinitionId": {
+      "type": "string",
+      "value": "[subscriptionResourceId('Microsoft.ManagedServices/registrationDefinitions', variables('registrationName'))]"
+    },
+    "grantedRoleCount": {
+      "type": "int",
+      "value": "[length(parameters('roleDefinitionIds'))]"
+    }
+  }
+}

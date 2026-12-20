@@ -1,0 +1,390 @@
+@import "tailwindcss";
+
+/* Local vendored fonts — no network. Files in public/fonts/.
+   Bricolage Grotesque & Hanken Grotesk are variable fonts (one file covers the weight range). */
+@font-face {
+  font-family: 'Bricolage Grotesque';
+  font-style: normal;
+  font-weight: 500 800;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url('/fonts/bricolage-grotesque-latin.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Hanken Grotesk';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('/fonts/hanken-grotesk-latin.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Space Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/space-mono-latin-400.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Space Mono';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('/fonts/space-mono-latin-700.woff2') format('woff2');
+}
+
+/* ============================================================
+   ARK UI — nautical design system (ported into the desktop app)
+   Single source of truth = the Ark OKLCH tokens below.
+   Tailwind semantic tokens (--card, --teal, --border, …) are
+   bridged onto them so every existing `bg-card`/`text-teal`
+   utility inherits the nautical palette for free.
+   Default theme = LIGHT (beach/sky); `.dark` = ocean depths.
+   ============================================================ */
+
+:root {
+  /* fonts */
+  --font-display: 'Bricolage Grotesque', system-ui, sans-serif;
+  --font-ui: 'Hanken Grotesk', system-ui, sans-serif;
+  --font-mono: 'Space Mono', ui-monospace, monospace;
+
+  /* brand anchors (theme-agnostic) */
+  --ocean: oklch(0.55 0.17 248);
+  --ocean-deep: oklch(0.45 0.16 250);
+  --aqua: oklch(0.72 0.12 203);
+  --coral: oklch(0.68 0.16 36);
+  --coral-deep: oklch(0.60 0.16 33);
+  --seafoam: oklch(0.80 0.10 175);
+  --sun: oklch(0.82 0.14 80);
+
+  /* radii / motion */
+  --r-sm: 10px; --r-md: 13px; --r-lg: 18px; --r-xl: 24px; --r-pill: 999px;
+  --speed: 180ms;
+  --ease: cubic-bezier(.22,.61,.36,1);
+
+  /* ---------- LIGHT theme (default) ---------- */
+  color-scheme: light;
+  --bg:        oklch(0.971 0.013 232);
+  --bg-sunk:   oklch(0.945 0.016 232);
+  --surface:   oklch(0.995 0.004 230);
+  --surface-2: oklch(0.968 0.012 232);
+  --surface-3: oklch(0.945 0.016 233);
+  --brd:       oklch(0.885 0.018 235);
+  --brd-soft:  oklch(0.915 0.014 234);
+
+  --ink:   oklch(0.285 0.046 252);
+  --ink-2: oklch(0.44 0.036 250);
+  --ink-3: oklch(0.575 0.030 248);
+
+  --primary:       oklch(0.545 0.175 250);
+  --primary-hover: oklch(0.585 0.175 250);
+  --primary-press: oklch(0.485 0.170 251);
+  --primary-ink:   oklch(0.99 0.01 230);
+  --primary-soft:  oklch(0.545 0.175 250 / 0.10);
+
+  --accent-warm:      oklch(0.635 0.175 35);
+  --accent-warm-soft: oklch(0.635 0.175 35 / 0.12);
+  --aqua-soft:        oklch(0.62 0.13 205 / 0.14);
+
+  --success:      oklch(0.58 0.15 160);
+  --success-soft: oklch(0.58 0.15 160 / 0.12);
+  --warn:         oklch(0.70 0.15 72);
+  --warn-soft:    oklch(0.70 0.15 72 / 0.14);
+  --danger:       oklch(0.575 0.19 25);
+  --danger-soft:  oklch(0.575 0.19 25 / 0.10);
+
+  --shadow-sm: 0 1px 2px oklch(0.55 0.06 252 / .14);
+  --shadow-md: 0 8px 22px -10px oklch(0.45 0.08 252 / .28);
+  --shadow-lg: 0 26px 56px -20px oklch(0.40 0.10 252 / .32);
+  --shadow-buoy: 0 12px 30px -10px oklch(0.55 0.16 250 / .35);
+  --ark-focus: 0 0 0 3px oklch(0.545 0.175 250 / 0.22);
+
+  --rope-a: oklch(0.82 0.09 75);
+  --rope-b: oklch(0.70 0.10 65);
+
+  /* ---------- Tailwind semantic bridge ---------- */
+  --background: var(--bg);
+  --foreground: var(--ink);
+  --navy: var(--ocean-deep);
+  --teal: var(--primary);
+  --seafoam: var(--aqua);
+  --sand: var(--sun);
+  --coral: var(--accent-warm);
+
+  --card: var(--surface);
+  --card-foreground: var(--ink);
+  --popover: var(--surface);
+  --popover-foreground: var(--ink);
+  --primary-foreground: var(--primary-ink);
+  --secondary: var(--surface-2);
+  --secondary-foreground: var(--ink);
+  --muted: var(--surface-2);
+  --muted-foreground: var(--ink-3);
+  --accent: var(--aqua);
+  --accent-foreground: var(--ocean-deep);
+  --destructive: var(--danger);
+  --destructive-foreground: oklch(0.99 0.01 230);
+  --border: var(--brd);
+  --input: var(--brd);
+  --ring: var(--primary);
+  --radius: 0.75rem;
+}
+
+/* ---------- DARK theme (ocean depths) ---------- */
+.dark {
+  color-scheme: dark;
+  --bg:        oklch(0.235 0.046 252);
+  --bg-sunk:   oklch(0.195 0.042 254);
+  --surface:   oklch(0.285 0.045 252);
+  --surface-2: oklch(0.330 0.046 251);
+  --surface-3: oklch(0.380 0.046 250);
+  --brd:       oklch(0.42 0.04 250);
+  --brd-soft:  oklch(0.36 0.04 251);
+
+  --ink:   oklch(0.965 0.012 230);
+  --ink-2: oklch(0.80 0.022 234);
+  --ink-3: oklch(0.66 0.028 238);
+
+  --primary:       oklch(0.685 0.145 240);
+  --primary-hover: oklch(0.725 0.145 240);
+  --primary-press: oklch(0.625 0.145 242);
+  --primary-ink:   oklch(0.20 0.05 252);
+  --primary-soft:  oklch(0.685 0.145 240 / 0.16);
+
+  --accent-warm:      oklch(0.72 0.155 38);
+  --accent-warm-soft: oklch(0.72 0.155 38 / 0.18);
+  --aqua-soft:        oklch(0.72 0.12 203 / 0.18);
+
+  --success:      oklch(0.72 0.14 162);
+  --success-soft: oklch(0.72 0.14 162 / 0.16);
+  --warn:         oklch(0.80 0.14 78);
+  --warn-soft:    oklch(0.80 0.14 78 / 0.16);
+  --danger:       oklch(0.68 0.17 22);
+  --danger-soft:  oklch(0.68 0.17 22 / 0.16);
+
+  --shadow-sm: 0 1px 2px oklch(0.12 0.04 254 / .5);
+  --shadow-md: 0 6px 18px -6px oklch(0.10 0.04 254 / .65);
+  --shadow-lg: 0 22px 50px -16px oklch(0.08 0.04 254 / .75);
+  --shadow-buoy: 0 10px 28px -8px oklch(0.50 0.16 248 / .45);
+  --ark-focus: 0 0 0 3px oklch(0.685 0.145 240 / 0.35);
+
+  --rope-a: oklch(0.74 0.10 70);
+  --rope-b: oklch(0.60 0.10 62);
+
+  --primary-foreground: var(--primary-ink);
+  --destructive-foreground: oklch(0.97 0.01 230);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-navy: var(--navy);
+  --color-ocean: var(--ocean);
+  --color-ocean-deep: var(--ocean-deep);
+  --color-teal: var(--teal);
+  --color-aqua: var(--aqua);
+  --color-seafoam: var(--seafoam);
+  --color-sand: var(--sand);
+  --color-coral: var(--coral);
+
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-success: var(--success);
+  --color-warn: var(--warn);
+  --color-danger: var(--danger);
+  --color-border: var(--border);
+  --color-border-soft: var(--brd-soft);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius: var(--radius);
+
+  --font-sans: var(--font-ui);
+  --font-display: var(--font-display);
+  --font-mono: var(--font-mono);
+}
+
+/* ---------- Base ---------- */
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+h1, h2, h3, h4, h5 {
+  font-family: var(--font-display);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.08;
+}
+::selection { background: var(--accent-warm-soft); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ============================================================
+   ARK utility classes — the distinctive nautical bits.
+   Reusable across the app; keep markup lean.
+   ============================================================ */
+
+/* eyebrow — mono uppercase micro-label */
+.ark-eyebrow {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+/* rope divider */
+.ark-rope {
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: repeating-linear-gradient(60deg, var(--rope-a) 0 6px, var(--rope-b) 6px 12px);
+  box-shadow: inset 0 -1px 2px oklch(0 0 0 / .2), inset 0 1px 1px oklch(1 0 0 / .25);
+  opacity: .9;
+}
+
+/* card with a waterline (ocean→aqua) crest header */
+.ark-card { border-radius: var(--r-lg); }
+.ark-waterline {
+  position: relative;
+  height: 56px;
+  background: linear-gradient(160deg, var(--ocean), var(--aqua));
+}
+.ark-waterline::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 14px;
+  background: var(--surface);
+  -webkit-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='80' height='14'><path d='M0 14 V7 C 10 0,30 0,40 7 S 70 14,80 7 V14 Z' fill='black'/></svg>") repeat-x bottom / 80px 14px;
+          mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='80' height='14'><path d='M0 14 V7 C 10 0,30 0,40 7 S 70 14,80 7 V14 Z' fill='black'/></svg>") repeat-x bottom / 80px 14px;
+}
+
+/* ---------- Buttons (pill, buoyancy lift) ---------- */
+.ark-btn {
+  font-family: var(--font-ui); font-weight: 600; font-size: 14px; line-height: 1;
+  height: 40px; padding: 0 20px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  border-radius: var(--r-pill); border: 1px solid transparent; cursor: pointer;
+  white-space: nowrap; user-select: none;
+  transition: transform var(--speed) var(--ease), background var(--speed) var(--ease),
+    box-shadow var(--speed) var(--ease), border-color var(--speed) var(--ease), color var(--speed) var(--ease);
+}
+.ark-btn:active { transform: translateY(1px); }
+.ark-btn:disabled, .ark-btn[aria-disabled="true"] { opacity: .5; cursor: not-allowed; transform: none; box-shadow: none; }
+.ark-btn--sm { height: 32px; font-size: 13px; padding: 0 14px; }
+.ark-btn--primary { background: var(--primary); color: var(--primary-ink); box-shadow: var(--shadow-buoy); }
+.ark-btn--primary:hover:not(:disabled) { background: var(--primary-hover); transform: translateY(-1px); }
+.ark-btn--primary:active { background: var(--primary-press); }
+.ark-btn--accent { background: var(--coral); color: #fff; box-shadow: var(--shadow-buoy); }
+.ark-btn--accent:hover:not(:disabled) { filter: brightness(1.05); transform: translateY(-1px); }
+.ark-btn--secondary { background: var(--surface-2); color: var(--ink); border-color: var(--brd); }
+.ark-btn--secondary:hover:not(:disabled) { background: var(--surface-3); border-color: var(--ink-3); }
+.ark-btn--ghost { background: transparent; color: var(--ink-2); }
+.ark-btn--ghost:hover:not(:disabled) { background: var(--surface-2); color: var(--ink); }
+.ark-btn--danger { background: var(--danger); color: #fff; }
+.ark-btn--danger:hover:not(:disabled) { filter: brightness(1.08); transform: translateY(-1px); }
+
+/* ---------- Fields (waterline inputs) ---------- */
+.ark-label {
+  font-family: var(--font-mono); font-size: 11px; font-weight: 700;
+  letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-3);
+}
+.ark-input {
+  font-family: var(--font-ui); font-size: 14px; color: var(--ink);
+  width: 100%; height: 42px; padding: 0 14px;
+  border: 1px solid var(--brd); border-radius: var(--r-md);
+  background: linear-gradient(180deg, color-mix(in oklch, var(--surface) 90%, var(--bg-sunk)) 0%, var(--surface) 52%);
+  box-shadow: inset 0 2px 5px -3px oklch(0 0 0 / .35), inset 0 1px 0 oklch(1 0 0 / .04);
+  transition: border-color var(--speed) var(--ease), box-shadow var(--speed) var(--ease);
+}
+.ark-input::placeholder { color: var(--ink-3); }
+.ark-input:hover:not(:disabled) { border-color: var(--ink-3); }
+.ark-input:focus {
+  outline: none; border-color: var(--aqua);
+  box-shadow:
+    inset 0 -3px 0 0 color-mix(in oklch, var(--aqua) 85%, transparent),
+    inset 0 2px 5px -3px oklch(0 0 0 / .25),
+    0 8px 22px -14px var(--aqua),
+    0 0 0 3px var(--aqua-soft);
+}
+.ark-input:disabled { opacity: .55; cursor: not-allowed; }
+.ark-input.is-error { border-color: var(--danger); box-shadow: 0 0 0 3px var(--danger-soft); }
+
+/* ---------- Badges / signal-flag tag ---------- */
+.ark-badge {
+  display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px;
+  border-radius: var(--r-pill); font-size: 12px; font-weight: 600;
+  background: var(--surface-2); color: var(--ink-2); border: 1px solid var(--brd-soft);
+}
+.ark-badge--primary { background: var(--primary-soft); color: var(--primary); border-color: transparent; }
+.ark-badge--accent  { background: var(--accent-warm-soft); color: var(--coral); border-color: transparent; }
+.ark-badge--success { background: var(--success-soft); color: var(--success); border-color: transparent; }
+.ark-badge--warn    { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
+.ark-badge--danger  { background: var(--danger-soft); color: var(--danger); border-color: transparent; }
+.ark-badge .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+
+.flag-tag {
+  display: inline-flex; align-items: center; gap: 8px; height: 26px; padding: 0 12px 0 14px;
+  font-size: 12px; font-weight: 600; color: var(--ink); background: var(--surface-2);
+  border: 1px solid var(--brd); position: relative; border-radius: 0 var(--r-sm) var(--r-sm) 0;
+}
+.flag-tag::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--coral); }
+
+/* ---------- Spinners ---------- */
+/* life-ring (buoy) spinner */
+.ark-spinner {
+  width: 28px; height: 28px; border-radius: 50%;
+  background: conic-gradient(from 0deg, var(--coral) 0 25%, var(--surface) 0 50%, var(--coral) 0 75%, var(--surface) 0 100%);
+  -webkit-mask: radial-gradient(circle, transparent 0 30%, black 31% 100%);
+          mask: radial-gradient(circle, transparent 0 30%, black 31% 100%);
+  animation: ark-spin 1.1s linear infinite;
+  box-shadow: inset 0 0 0 1px oklch(0 0 0 / .08);
+}
+.ark-spinner--sm { width: 18px; height: 18px; }
+.ark-spinner--lg { width: 52px; height: 52px; }
+@keyframes ark-spin { to { transform: rotate(360deg); } }
+
+/* ---------- Waterline progress ---------- */
+.ark-progress { height: 10px; border-radius: var(--r-pill); background: var(--surface-3); overflow: hidden; border: 1px solid var(--brd-soft); }
+.ark-progress__bar { height: 100%; border-radius: var(--r-pill); background: linear-gradient(90deg, var(--ocean), var(--aqua)); position: relative; transition: width .5s var(--ease); }
+.ark-progress__bar::after {
+  content: ""; position: absolute; inset: 0;
+  background: repeating-linear-gradient(115deg, transparent 0 10px, oklch(1 0 0 / .18) 10px 20px);
+  animation: ark-stripe 1s linear infinite;
+}
+@keyframes ark-stripe { to { background-position: 28px 0; } }
+
+/* ---------- Toggle (porthole lever) ---------- */
+.ark-toggle { display: inline-flex; align-items: center; cursor: pointer; }
+.ark-toggle input { position: absolute; opacity: 0; width: 0; height: 0; }
+.ark-toggle__track {
+  width: 46px; height: 26px; border-radius: var(--r-pill); background: var(--surface-3);
+  border: 1px solid var(--brd); position: relative; flex: none;
+  transition: background var(--speed) var(--ease), border-color var(--speed) var(--ease);
+}
+.ark-toggle__track::after {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; border-radius: 50%;
+  background: radial-gradient(circle at center, var(--surface) 0 24%, var(--coral) 24.5% 46%, #fff 46.5% 64%, var(--coral) 64.5% 86%, var(--surface) 86.5% 100%);
+  box-shadow: var(--shadow-sm); transition: transform var(--speed) var(--ease);
+}
+.ark-toggle input:checked + .ark-toggle__track { background: var(--aqua); border-color: color-mix(in oklch, var(--aqua) 70%, black); }
+.ark-toggle input:checked + .ark-toggle__track::after { transform: translateX(20px); }
+.ark-toggle input:focus-visible + .ark-toggle__track { box-shadow: var(--ark-focus); }
+.ark-toggle input:disabled + .ark-toggle__track { opacity: .5; }

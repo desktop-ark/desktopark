@@ -1,0 +1,8 @@
+include ':app'
+
+// The RDP engine: aFreeRDP's library module (Java session UI + JNI + native
+// FreeRDP superbuild), straight from the repo's FreeRDP tree.
+include ':freeRDPCore'
+project(':freeRDPCore').projectDir = new File(settingsDir, '../../../../FreeRDP/client/Android/Studio/freeRDPCore')
+
+apply from: 'tauri.settings.gradle'

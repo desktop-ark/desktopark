@@ -1,0 +1,8 @@
+# Drop the built engine + its runtime DLLs here before `cargo tauri build`:
+#   sdl-freerdp.exe   (from the FreeRDP SDL3 CMake build)
+#   its DLLs: freerdp3.dll, winpr3.dll, freerdp-client3.dll, SDL3.dll, SDL3_ttf.dll,
+#             libssl-3-x64.dll, libcrypto-3-x64.dll, uriparser.dll, zlib (z.dll)
+# The DMZ tunnel is now in-process (Rust), so NO conn.exe is needed.
+# tauri.conf.json bundles everything in this folder via the "bin/*" resource glob.
+# The .exe/.dll artifacts are gitignored (built per-platform); this file just
+# keeps the folder in git so the resource glob always has a valid target.

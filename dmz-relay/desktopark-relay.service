@@ -1,0 +1,91 @@
+; ============================================================================
+; DesktopArk DMZ Relay — systemd unit
+;
+; Install to: /etc/systemd/system/desktopark-relay.service
+;
+; Secrets live in /etc/desktopark-relay/relay.env (0600, root:root) so this
+; file is safe to commit to the repo. See EnvironmentFile below.
+; ============================================================================
+
+[Unit]
+Description=DesktopArk DMZ Relay (Go)
+Documentation=https://github.com/desktopark/dmz-relay
+; guacd runs as a Docker container (guacd-wave2) published on 127.0.0.1:4822,
+; NOT a native systemd service. Do NOT add Requires=guacd.service or
+; After=guacd.service here: a hard Requires on a native guacd.service would stop
+; the relay whenever that unit stops. Order after docker.service so the container is
+; up first on boot; the relay opens its guacd connection lazily per-tunnel, so
+; this ordering is best-effort (not a hard requirement).
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=desktopark-relay
+Group=desktopark-relay
+WorkingDirectory=/opt/desktopark-relay
+ExecStart=/opt/desktopark-relay/relay
+Restart=on-failure
+RestartSec=2
+LimitNOFILE=65536
+
+; ---- Non-secret config (fine to live in this file) ----
+Environment=RELAY_BIND=127.0.0.1
+Environment=RELAY_PORT=8765
+Environment=GUACD_HOST=127.0.0.1
+Environment=GUACD_PORT=4822
+Environment=RELAY_MAX_TUNNELS=100
+Environment=TUNNEL_ALLOWED_PORTS=3389
+; Default host allowlist (RFC1918 + loopback) is baked into the binary. Narrow it
+; to the subnet your desktops actually live on — it is the last thing standing
+; between a bad host claim and an arbitrary connection out of the DMZ:
+; Environment=TUNNEL_HOST_ALLOWLIST_CIDRS=10.1.0.0/16
+;
+; NOTE: TUNNEL_HOST_ALLOWLIST_REGEX is GONE. It was a prefix match, so
+; `10.attacker.com` satisfied `^10\.` and then resolved to a public address. The
+; relay REFUSES TO START if it is still set, rather than run with an allowlist
+; wider than whoever configured it believes.
+
+; ---- Secrets live here (file must exist with 0600 perms) ----
+; Expected contents (EXACTLY ONE key mode; install-relay.sh writes it):
+;   eddsa:  TUNNEL_VERIFY_PUBKEY=<base64 of raw 32-byte Ed25519 pubkey>
+;           RELAY_ID=<relay uuid>
+;           [WEB_BASE_URL=... + RELAY_MACHINE_KEY=...]   (optional, as a pair)
+;   legacy: TUNNEL_HMAC_SECRET=<at least 32 chars>
+;           TUNNEL_ENC_KEY=<base64 of exactly 32 bytes>
+EnvironmentFile=/etc/desktopark-relay/relay.env
+
+; ---- Hardening ----
+; The relay needs exactly: outbound TCP dials, loopback listen, file reads in
+; its own dir. Everything else is stripped. Directives a too-old systemd does
+; not know are warned about and ignored, never fatal.
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+; @system-service covers everything a network daemon (and the Go runtime)
+; needs; blocked calls fail with EPERM instead of SIGSYS-killing the process,
+; so a surprise syscall degrades one request rather than the whole relay.
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

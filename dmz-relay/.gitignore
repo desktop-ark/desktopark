@@ -1,0 +1,5 @@
+# Build output + generated deploy bundle (pushed to blob, never committed).
+relay
+*.exe
+dmz-relay.tgz
+dmz-relay-*.tgz

@@ -1,0 +1,60 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "DesktopArk",
+  "version": "1.3.0",
+  "identifier": "com.desktopark.windowsclient",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "DesktopArk",
+        "width": 1200,
+        "height": 900,
+        "minWidth": 760,
+        "minHeight": 600,
+        "resizable": true,
+        "center": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "publisher": "DesktopArk",
+    "copyright": "© 2026 RDD Software Inc.",
+    "shortDescription": "Secure virtual desktop client",
+    "longDescription": "DesktopArk Windows client for connecting to your organization's virtual desktops.",
+    "licenseFile": "brand/EULA.rtf",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "resources": ["bin/*", "THIRD-PARTY-LICENSES.txt", "licenses/*"],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "offlineInstaller"
+      },
+      "nsis": {
+        "installMode": "both",
+        "installerIcon": "icons/icon.ico",
+        "headerImage": "brand/nsis-header.bmp",
+        "sidebarImage": "brand/nsis-sidebar.bmp"
+      },
+      "wix": {
+        "bannerPath": "brand/wix-banner.bmp",
+        "dialogImagePath": "brand/wix-dialog.bmp"
+      }
+    }
+  }
+}

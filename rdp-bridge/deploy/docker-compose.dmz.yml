@@ -1,0 +1,13 @@
+# DMZ / prod-sim: run the PRE-BUILT image (shipped via build-and-ship.sh).
+# No build, no repo, no toolchain on this box — just this file + the loaded
+# image + a bridge.env. Isolated from guacd/relay (own container, own port).
+#   docker compose -f docker-compose.dmz.yml up -d
+#   docker compose -f docker-compose.dmz.yml down     # removes ONLY this container
+services:
+  rdp-bridge-wasm:
+    image: ${BRIDGE_REGISTRY:?set BRIDGE_REGISTRY to your container registry}/rdp-bridge-wasm:latest
+    container_name: rdp-bridge-wasm
+    restart: unless-stopped
+    # host networking → reaches the Windows RDP hosts on the LAN (like guacd).
+    network_mode: host
+    env_file: bridge.env

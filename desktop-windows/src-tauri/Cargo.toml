@@ -1,0 +1,55 @@
+[package]
+name = "windows-client"
+version = "1.3.0"
+description = "DesktopArk Windows Client (launcher)"
+edition = "2021"
+license = "AGPL-3.0-only"
+publish = false
+
+[lib]
+# The `_lib` suffix keeps the lib name distinct from the bin name (Windows
+# cargo quirk — see rust-lang/cargo#8519).
+name = "windows_client_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# DMZ WSS tunnel, in-process — the same flow as desktop-linux/src/bin/conn.rs,
+# just without a separate binary.
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "time"] }
+futures-util = "0.3"
+# --- Web control-plane auth ---
+tauri-plugin-opener = "2"
+tauri-plugin-store = "2"
+url = "2"
+urlencoding = "2"
+
+# Desktop (Windows/Linux): native-tls + the OS keychain.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+tokio-tungstenite = { version = "0.24", features = ["native-tls"] }
+native-tls = "0.2"
+reqwest = { version = "0.12", features = ["json", "cookies"] }
+# OS keychain (Windows Credential Manager) for the desktop bearer token at rest.
+keyring = "2"
+# Cisco OpenH264 runtime fetch (openh264.rs): pinned SHA-256 check + .bz2 decode.
+sha2 = "0.10"
+bzip2 = "0.5"
+
+# Android: rustls (no OpenSSL to cross-compile), token at rest via the Android
+# Keystore (ArkPlugin.kt), sign-in via the desktopark:// deep link + PKCE.
+[target.'cfg(target_os = "android")'.dependencies]
+tokio-tungstenite = { version = "0.24", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+# Pin the ring provider explicitly (installed as the process default at startup)
+# so nothing drags in aws-lc-rs, which needs its own cross-compile toolchain.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "cookies", "rustls-tls"] }
+tauri-plugin-deep-link = "2"
+# PKCE (S256) + state nonce for the native sign-in handoff.
+sha2 = "0.10"
+base64 = "0.22"
+getrandom = "0.2"

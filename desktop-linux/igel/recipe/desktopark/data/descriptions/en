@@ -1,0 +1,6 @@
+DesktopArk remote desktop client for IGEL OS endpoints.
+
+Native FreeRDP-based client (SDL3) fronted by the DesktopArk launcher. Connects
+through the DesktopArk relay to the corporate desktop, with audio, microphone,
+and camera redirection. Configuration (relay address, deployment secrets) is
+read from conn.env on the app's writable partition, manageable via UMS.

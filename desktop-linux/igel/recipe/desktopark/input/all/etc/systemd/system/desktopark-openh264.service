@@ -1,0 +1,12 @@
+[Unit]
+Description=Fetch Cisco OpenH264 for DesktopArk (patent grant requires download from Cisco CDN)
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=!/services_rw/desktopark/openh264/libopenh264.so.7
+
+[Service]
+Type=oneshot
+ExecStart=/services/desktopark/opt/desktopark/bin/fetch-openh264.sh
+
+[Install]
+WantedBy=multi-user.target

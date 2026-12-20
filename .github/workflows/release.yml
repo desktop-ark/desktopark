@@ -1,0 +1,404 @@
+# Copyright (C) 2026 RDD Software Inc.
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Release: push a tag like v1.2.3 and this builds everything a customer needs
+# prebuilt, so nobody has to install Go, emsdk or a C toolchain to try us:
+#
+#   GitHub Release (DRAFT)  agents + relay archives, Windows installers, Linux
+#                           client bundle, SHA256SUMS, provenance
+#   ghcr.io                 desktopark-web, -relay, -guacd, -rdp-bridge images
+#
+# The release is created as a DRAFT on purpose: a person reviews it and clicks
+# Publish. The desktop clients come from clients.yml (called below, signed).
+# IGEL packages are built by each vendor with their own IGEL certificate.
+#
+# SIGNING: Windows binaries are Authenticode-signed with Azure Artifact Signing
+# through GitHub OIDC — no signing secret is stored anywhere. Only jobs in the
+# `release` environment (which accepts v* tags only) can get the Azure token;
+# its variables (AZURE_CLIENT_ID, AZURE_TENANT_ID, SIGNING_ENDPOINT,
+# SIGNING_ACCOUNT, SIGNING_PROFILE) are set on that environment. If they are
+# missing the signing job FAILS — we never ship an unsigned Windows binary.
+#
+# Actions are pinned to full commit SHAs (tag in the comment).
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  meta:
+    name: Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - id: v
+        env:
+          TAG: ${{ github.ref_name }}
+        run: echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+  # ---------------------------------------------------------------------------
+  # Desktop clients (Windows installers + Linux bundle), signed
+  # ---------------------------------------------------------------------------
+  clients:
+    name: Desktop clients
+    needs: meta
+    uses: ./.github/workflows/clients.yml
+    with:
+      version: ${{ needs.meta.outputs.version }}
+      sign: true
+    permissions:
+      contents: read
+      id-token: write
+
+  # ---------------------------------------------------------------------------
+  # Go: relay + hypervisor agents (static binaries, cross-compiled on Linux)
+  # ---------------------------------------------------------------------------
+  go-binaries:
+    name: Build ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          # Relay: the tarball IS the bundle install-relay.sh takes (RELAY_BUNDLE=…),
+          # so relay / nginx.conf / desktopark-relay.service sit at its top level.
+          - name: relay
+            module: dmz-relay
+            goos: linux
+            bin: relay
+            dir: ""
+            extras: nginx.conf desktopark-relay.service install-relay.sh uninstall-relay.sh README.md
+          - name: proxmox-agent
+            module: proxmox-agent
+            goos: linux
+            bin: proxmox-agent-linux
+            dir: proxmox-agent
+            extras: install-proxmox-service.sh
+          - name: morpheus-agent
+            module: morpheus-agent
+            goos: linux
+            bin: morpheus-agent
+            dir: morpheus-agent
+            extras: ""
+          # Signed in the next job before it's packaged.
+          - name: hyperv-agent
+            module: hyperv-remote-agent
+            goos: windows
+            bin: hyperv-remote-agent.exe
+            dir: hyperv-agent
+            extras: install-agent.ps1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: ${{ matrix.module }}/go.mod
+          cache: false
+      - name: Build
+        working-directory: ${{ matrix.module }}
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: amd64
+          CGO_ENABLED: "0"
+        run: go build -trimpath -ldflags "-s -w" -o "$RUNNER_TEMP/stage/${{ matrix.dir }}/${{ matrix.bin }}" .
+      - name: Stage files
+        env:
+          MODULE: ${{ matrix.module }}
+          DIR: ${{ matrix.dir }}
+          EXTRAS: ${{ matrix.extras }}
+        run: |
+          dest="$RUNNER_TEMP/stage/$DIR"
+          cp LICENSE NOTICE "$dest/"
+          for f in $EXTRAS; do cp "$MODULE/$f" "$dest/"; done
+          ls -la "$dest"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stage-${{ matrix.name }}
+          path: ${{ runner.temp }}/stage
+          if-no-files-found: error
+          retention-days: 3
+
+  # ---------------------------------------------------------------------------
+  # Authenticode-sign the Hyper-V agent (exe + install script), then package
+  # ---------------------------------------------------------------------------
+  sign-windows:
+    name: Sign Windows binaries
+    needs: go-binaries
+    runs-on: windows-latest
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: stage-hyperv-agent
+          path: stage
+      - name: Require signing configuration
+        shell: pwsh
+        env:
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          SIGNING_ENDPOINT: ${{ vars.SIGNING_ENDPOINT }}
+          SIGNING_ACCOUNT: ${{ vars.SIGNING_ACCOUNT }}
+          SIGNING_PROFILE: ${{ vars.SIGNING_PROFILE }}
+        run: |
+          $missing = @('AZURE_CLIENT_ID','AZURE_TENANT_ID','SIGNING_ENDPOINT','SIGNING_ACCOUNT','SIGNING_PROFILE') |
+            Where-Object { -not [Environment]::GetEnvironmentVariable($_) }
+          if ($missing) { throw "Signing config missing on the 'release' environment: $($missing -join ', ')" }
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          # The identity can only sign with one certificate profile; it has no
+          # subscription-level access, and doesn't need any.
+          allow-no-subscriptions: true
+      - uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: ${{ vars.SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.SIGNING_PROFILE }}
+          files-folder: ${{ github.workspace }}\stage\hyperv-agent
+          files-folder-filter: exe,ps1
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          description: DesktopArk
+          description-url: https://github.com/${{ github.repository }}
+          # Use the azure/login session above, nothing else.
+          exclude-environment-credential: true
+          exclude-workload-identity-credential: true
+          exclude-managed-identity-credential: true
+          exclude-azure-cli-credential: false
+      - name: Verify signatures
+        shell: pwsh
+        run: |
+          $bad = Get-ChildItem stage\hyperv-agent -Include *.exe,*.ps1 -Recurse |
+            Get-AuthenticodeSignature | Where-Object Status -ne 'Valid'
+          if ($bad) { $bad | Format-Table Path, Status, StatusMessage -AutoSize | Out-String | Write-Host; throw 'Unsigned or invalid signature' }
+          Get-ChildItem stage\hyperv-agent -Include *.exe,*.ps1 -Recurse | Get-AuthenticodeSignature |
+            Format-Table Path, Status, @{n='Signer';e={$_.SignerCertificate.Subject}} -AutoSize
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-hyperv-agent
+          path: stage
+          if-no-files-found: error
+          retention-days: 3
+
+  # ---------------------------------------------------------------------------
+  # Archives + checksums + provenance → DRAFT GitHub Release
+  # ---------------------------------------------------------------------------
+  release:
+    name: Draft GitHub Release
+    needs: [go-binaries, sign-windows, images, clients]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: in
+      - name: Package
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          v="${TAG#v}"
+          mkdir dist
+          # Relay: files at the tarball's top level (install-relay.sh bundle format).
+          tar -czf "dist/desktopark-relay-$v-linux-amd64.tgz" -C in/stage-relay .
+          tar -czf "dist/desktopark-proxmox-agent-$v-linux-amd64.tgz" -C in/stage-proxmox-agent proxmox-agent
+          tar -czf "dist/desktopark-morpheus-agent-$v-linux-amd64.tgz" -C in/stage-morpheus-agent morpheus-agent
+          (cd in/signed-hyperv-agent && zip -qr "$GITHUB_WORKSPACE/dist/desktopark-hyperv-agent-$v-windows-amd64.zip" hyperv-agent)
+          # Desktop clients (signed by clients.yml). Renaming keeps the signatures.
+          cp in/windows-client/DesktopArk-setup.exe "dist/desktopark-windows-$v-x64-setup.exe"
+          cp in/windows-client/DesktopArk.msi "dist/desktopark-windows-$v-x64.msi"
+          cp in/windows-client/DesktopArk-offline-setup.exe "dist/desktopark-windows-$v-x64-offline-setup.exe"
+          cp in/windows-client/DesktopArk-offline.msi "dist/desktopark-windows-$v-x64-offline.msi"
+          cp in/linux-client/desktopark-linux-*.tgz dist/
+          (cd dist && sha256sum * > SHA256SUMS)
+          cat dist/SHA256SUMS
+      # GitHub only offers artifact attestations on PUBLIC repos (or Enterprise),
+      # so this switches on by itself once the repo is published.
+      - name: Provenance attestation
+        if: ${{ !github.event.repository.private }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          v="${TAG#v}"
+          cat > notes.md <<EOF
+          ## Downloads
+
+          | File | What it is |
+          |---|---|
+          | \`desktopark-windows-$v-x64-setup.exe\` | Windows client installer (signed). On first launch, enter your server's address. |
+          | \`desktopark-windows-$v-x64.msi\` | Same client as an MSI, for managed rollouts (signed) |
+          | \`desktopark-windows-$v-x64-offline-setup.exe\` / \`-offline.msi\` | Same, with the full WebView2 runtime inside (~300 MB) for networks without internet access |
+          | \`desktopark-linux-$v-x86_64.tgz\` | Linux client (x86_64, glibc 2.36+). See README.txt inside. |
+          | \`desktopark-relay-$v-linux-amd64.tgz\` | DMZ relay bundle. Run \`install-relay.sh\` with \`RELAY_BUNDLE\` pointing at this file. |
+          | \`desktopark-hyperv-agent-$v-windows-amd64.zip\` | Hyper-V agent (signed) + \`install-agent.ps1\` |
+          | \`desktopark-proxmox-agent-$v-linux-amd64.tgz\` | Proxmox agent + \`install-proxmox-service.sh\` |
+          | \`desktopark-morpheus-agent-$v-linux-amd64.tgz\` | Morpheus / HPE VM Essentials agent |
+
+          ## Container images
+
+          \`\`\`
+          docker pull ghcr.io/$OWNER/desktopark-web:$v
+          docker pull ghcr.io/$OWNER/desktopark-relay:$v
+          docker pull ghcr.io/$OWNER/desktopark-guacd:$v
+          docker pull ghcr.io/$OWNER/desktopark-rdp-bridge:$v
+          \`\`\`
+
+          ## Verify
+
+          \`\`\`
+          sha256sum -c SHA256SUMS
+          gh attestation verify <file> --repo $REPO
+          gh attestation verify oci://ghcr.io/$OWNER/desktopark-web:$v --repo $REPO
+          \`\`\`
+
+          Source for this release: https://github.com/$REPO/tree/$TAG. Setup guide: docs/self-hosting.md.
+          EOF
+          pre=""
+          case "$TAG" in *-*) pre="--prerelease" ;; esac
+          gh release create "$TAG" dist/* --repo "$REPO" --draft --verify-tag $pre \
+            --title "DesktopArk $TAG" --notes-file notes.md
+
+  # ---------------------------------------------------------------------------
+  # In-browser decoder (WASM): never committed, built here for the images
+  # ---------------------------------------------------------------------------
+  wasm:
+    name: Build WASM decoder
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build (emsdk 6.0.1, pinned in build.sh's header)
+        run: |
+          docker run --rm -v "$PWD":/src -w /src -u "$(id -u):$(id -g)" -e HOME=/tmp \
+            emscripten/emsdk:6.0.1 bash rdp-bridge/wasm-decoder/build.sh
+          ls -la web/public/wasm-rdp2/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wasm-decoder
+          path: |
+            web/public/wasm-rdp2/rdp-decoder.js
+            web/public/wasm-rdp2/rdp-decoder.wasm
+          if-no-files-found: error
+          retention-days: 3
+
+  # ---------------------------------------------------------------------------
+  # Container images → ghcr.io, with SBOM + provenance
+  # ---------------------------------------------------------------------------
+  images:
+    name: Image ${{ matrix.name }}
+    needs: wasm
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - name: web
+            context: web
+            file: web/Dockerfile
+            wasm_dest: web/public/wasm-rdp2
+            license: AGPL-3.0-only
+          - name: relay
+            context: dmz-relay
+            file: dmz-relay/Dockerfile
+            wasm_dest: ""
+            license: AGPL-3.0-only
+          - name: guacd
+            context: guacamole-server
+            file: guacamole-server/Dockerfile.wave2
+            wasm_dest: ""
+            license: Apache-2.0
+          - name: rdp-bridge
+            context: .
+            file: rdp-bridge/deploy/Dockerfile
+            wasm_dest: rdp-bridge/deploy/web
+            license: Apache-2.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: matrix.wasm_dest != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wasm-decoder
+          path: ${{ matrix.wasm_dest }}
+      - name: License texts into the web image's context
+        if: matrix.name == 'web'
+        run: cp LICENSE NOTICE web/
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/desktopark-${{ matrix.name }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+          labels: |
+            org.opencontainers.image.title=desktopark-${{ matrix.name }}
+            org.opencontainers.image.vendor=RDD Software Inc.
+            org.opencontainers.image.licenses=${{ matrix.license }}
+      - id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          # AGPL §13: the web app's /source link points at this exact tag.
+          build-args: |
+            DESKTOPARK_SOURCE_URL=https://github.com/${{ github.repository }}/tree/${{ github.ref_name }}
+          provenance: mode=max
+          sbom: true
+      - if: ${{ !github.event.repository.private }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/${{ github.repository_owner }}/desktopark-${{ matrix.name }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true

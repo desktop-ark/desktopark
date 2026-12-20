@@ -1,0 +1,419 @@
+# Copyright (C) 2026 RDD Software Inc.
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Desktop clients, built from source on clean runners:
+#
+#   Windows   sdl-freerdp.exe (FreeRDP SDL3 client + LGPL-only FFmpeg) and the
+#             app -> signed -> Tauri installers (NSIS .exe + .msi) -> signed
+#   Linux     self-contained x86_64 bundle (built in Debian bookworm) -> .tgz
+#
+# Run it by hand (Actions -> Clients -> Run workflow) for UNSIGNED test builds,
+# or it's called by release.yml on a v* tag with sign: true. Signing needs the
+# `release` environment, which only accepts v* tags — the same Azure Artifact
+# Signing setup as the agents (see release.yml).
+#
+# IGEL is NOT built here: an IGEL app must be signed with an IGEL-issued
+# certificate, which each vendor gets from IGEL (desktop-linux/igel/README.md).
+#
+# LICENSING TRIPWIRES (each fails the build):
+#   - FFmpeg must be the LGPL build pinned in desktop-linux/windows-deps/vcpkg.json
+#   - Cisco's OpenH264 must never be bundled (clients fetch it from Cisco)
+#
+# Actions are pinned to full commit SHAs (tag in the comment).
+
+name: Clients
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version label for the artifacts (empty = dev build)
+        required: false
+        default: ""
+      platform:
+        description: Which clients to build
+        type: choice
+        options: [all, windows, linux]
+        default: all
+  workflow_call:
+    inputs:
+      version:
+        description: Release version without the leading v (e.g. 0.1.0-rc.2)
+        type: string
+        required: false
+        default: ""
+      sign:
+        description: Authenticode-sign the Windows engine, app and installers
+        type: boolean
+        required: false
+        default: false
+      platform:
+        description: Which clients to build (all, windows, linux)
+        type: string
+        required: false
+        default: all
+
+permissions:
+  contents: read
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Windows RDP engine (desktop-linux/WINDOWS.md, camera + FFmpeg build)
+  # ---------------------------------------------------------------------------
+  windows-engine:
+    name: Windows engine (sdl-freerdp.exe)
+    if: ${{ inputs.platform != 'linux' }}
+    runs-on: windows-latest
+    timeout-minutes: 150
+    env:
+      # Empty: the script clones vcpkg at the manifest's pinned baseline itself.
+      VCPKG_ROOT: ""
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}\vcpkg-bincache
+      VCPKG_DISABLE_METRICS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # FFmpeg from source is the slow part; cache vcpkg's binary packages.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: vcpkg-x64-windows-${{ hashFiles('desktop-linux/windows-deps/vcpkg.json') }}
+
+      # Same script a developer runs locally (pins, licensing tripwires, smoke test).
+      - name: Build the engine (desktop-linux/build-windows.ps1)
+        shell: pwsh
+        run: ./desktop-linux/build-windows.ps1 -OutDir "$env:RUNNER_TEMP\engine"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-engine
+          path: ${{ runner.temp }}\engine
+          if-no-files-found: error
+          retention-days: 7
+
+  # ---------------------------------------------------------------------------
+  # Windows client app (windows-client.exe), compiled on its own so it can be
+  # signed BEFORE it goes into the installers. `tauri bundle` stamps the
+  # installer type into the exe, which would break a signature, but it skips an
+  # exe that's already stamped; so it's stamped here, then signed, and bundling
+  # packages it untouched (checked by hash and signature below).
+  # ---------------------------------------------------------------------------
+  windows-app:
+    name: Windows client app
+    needs: windows-engine
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: desktop-windows
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # tauri-build needs the bin/* resources to exist at compile time.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-engine
+          path: desktop-windows/src-tauri/bin
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop-windows/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      # MSI needs a plain X.Y.Z, so a prerelease (0.1.0-rc.2) keeps only its
+      # numeric part; anything else ("dev", empty) keeps tauri.conf.json's own.
+      - name: Tauri config (version)
+        shell: pwsh
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          $base = @{}
+          if ($env:VERSION -match '^(\d+\.\d+\.\d+)(-[0-9A-Za-z.-]+)?$') { $base.version = $Matches[1] }
+          ($base | ConvertTo-Json -Compress -Depth 6) | Set-Content -Path "$env:RUNNER_TEMP\tauri.base.json" -Encoding utf8
+          Get-Content "$env:RUNNER_TEMP\tauri.base.json"
+      # Stamp the same 3 bytes `tauri bundle` writes into its copy of the exe
+      # (UNK -> MSI). Once stamped, bundling finds nothing to patch and packages
+      # the signed file as is. Only Tauri's updater plugin reads the stamp, and
+      # this app doesn't use it, so "MSI" in the NSIS installer is harmless.
+      - name: Build windows-client.exe and stamp its installer type
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          npx tauri build --no-bundle --config "$env:RUNNER_TEMP\tauri.base.json"
+          $exe = Resolve-Path src-tauri\target\release\windows-client.exe
+          $bytes = [IO.File]::ReadAllBytes($exe)
+          $text = [Text.Encoding]::ASCII.GetString($bytes)
+          $marker = '__TAURI_BUNDLE_TYPE_VAR_'
+          $i = $text.IndexOf("${marker}UNK")
+          if ($i -lt 0 -or $text.IndexOf("${marker}UNK", $i + 1) -ge 0) { throw "Expected exactly one ${marker}UNK in windows-client.exe" }
+          [Text.Encoding]::ASCII.GetBytes('MSI').CopyTo($bytes, $i + $marker.Length)
+          [IO.File]::WriteAllBytes($exe, $bytes)
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\app" | Out-Null
+          Copy-Item $exe "$env:RUNNER_TEMP\app\"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-app
+          path: ${{ runner.temp }}\app
+          if-no-files-found: error
+          retention-days: 7
+
+  # ---------------------------------------------------------------------------
+  # Sign the engine (sdl-freerdp.exe + the DLLs we build with it) and the app
+  # ---------------------------------------------------------------------------
+  sign-binaries:
+    name: Sign Windows engine + app
+    needs: [windows-engine, windows-app]
+    if: ${{ inputs.sign }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-engine
+          path: tosign/engine
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-app
+          path: tosign/app
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          allow-no-subscriptions: true
+      - uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: ${{ vars.SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.SIGNING_PROFILE }}
+          files-folder: ${{ github.workspace }}\tosign
+          files-folder-filter: exe,dll
+          files-folder-recurse: true
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          description: DesktopArk
+          description-url: https://github.com/${{ github.repository }}
+          exclude-environment-credential: true
+          exclude-workload-identity-credential: true
+          exclude-managed-identity-credential: true
+          exclude-azure-cli-credential: false
+      - name: Verify signatures
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem tosign -Recurse -Include *.exe,*.dll
+          foreach ($need in 'windows-client.exe', 'sdl-freerdp.exe') {
+            if (-not ($files | Where-Object Name -eq $need)) { throw "$need missing" }
+          }
+          $bad = $files | Get-AuthenticodeSignature | Where-Object Status -ne 'Valid'
+          if ($bad) { $bad | Format-Table Path, Status, StatusMessage -AutoSize | Out-String | Write-Host; throw 'Unsigned or invalid signature' }
+          "$($files.Count) files signed"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-engine-signed
+          path: tosign/engine
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-app-signed
+          path: tosign/app
+          if-no-files-found: error
+          retention-days: 7
+
+  # ---------------------------------------------------------------------------
+  # Windows client installers (Tauri: NSIS + MSI) from the app + engine above
+  # ---------------------------------------------------------------------------
+  windows-client:
+    name: Windows client installers
+    needs: [windows-app, sign-binaries]
+    # A signed run must never fall back to the unsigned binaries.
+    if: ${{ always() && needs.windows-app.result == 'success' && ((inputs.sign && needs.sign-binaries.result == 'success') || (!inputs.sign && needs.sign-binaries.result == 'skipped')) }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: desktop-windows
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.sign && 'windows-engine-signed' || 'windows-engine' }}
+          path: desktop-windows/src-tauri/bin
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.sign && 'windows-app-signed' || 'windows-app' }}
+          path: desktop-windows/src-tauri/target/release
+      - name: Bundle check (no OpenH264 in bin/)
+        shell: pwsh
+        run: |
+          $bad = Get-ChildItem src-tauri\bin | Where-Object Name -match 'openh264|x264'
+          if ($bad) { throw "Must not be bundled: $($bad.Name -join ', ')" }
+          if (-not (Test-Path src-tauri\bin\sdl-freerdp.exe)) { throw 'engine missing from src-tauri\bin' }
+          if (-not (Test-Path src-tauri\target\release\windows-client.exe)) { throw 'app missing from src-tauri\target\release' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop-windows/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      # Two variants of each installer: a small one that fetches WebView2 only on
+      # the rare PC without it (Windows 10/11 ship it), and an offline one that
+      # carries the full WebView2 runtime for air-gapped networks. Same version
+      # rule as windows-app.
+      - name: Tauri configs (version + WebView2 mode)
+        shell: pwsh
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          $base = @{}
+          if ($env:VERSION -match '^(\d+\.\d+\.\d+)(-[0-9A-Za-z.-]+)?$') { $base.version = $Matches[1] }
+          ($base | ConvertTo-Json -Compress -Depth 6) | Set-Content -Path "$env:RUNNER_TEMP\tauri.offline.json" -Encoding utf8
+          $small = $base.Clone()
+          $small.bundle = @{ windows = @{ webviewInstallMode = @{ type = 'embedBootstrapper'; silent = $true } } }
+          ($small | ConvertTo-Json -Compress -Depth 6) | Set-Content -Path "$env:RUNNER_TEMP\tauri.small.json" -Encoding utf8
+          Get-Content "$env:RUNNER_TEMP\tauri.offline.json", "$env:RUNNER_TEMP\tauri.small.json"
+      # `tauri bundle` packages the exe already in target\release (no rebuild).
+      # Its "Failed to add bundler type to the binary" warning is expected: the
+      # exe was stamped in windows-app.
+      - name: Build installers (offline, then small)
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $out = "$env:RUNNER_TEMP\installers"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $app = 'src-tauri\target\release\windows-client.exe'
+          $appHash = (Get-FileHash $app).Hash
+          function Bundle([string]$config, [string]$suffix) {
+            npx tauri bundle --bundles msi,nsis --config $config
+            if ((Get-FileHash $app).Hash -ne $appHash) { throw "tauri bundle modified windows-client.exe (the$suffix build)" }
+            $exe = Get-ChildItem src-tauri\target\release\bundle\nsis -Filter *.exe | Select-Object -First 1
+            $msi = Get-ChildItem src-tauri\target\release\bundle\msi -Filter *.msi | Select-Object -First 1
+            if (-not $exe -or -not $msi) { throw "Installer missing after the$suffix build" }
+            Copy-Item $exe.FullName "$out\DesktopArk$suffix-setup.exe"
+            Copy-Item $msi.FullName "$out\DesktopArk$suffix.msi"
+          }
+          Bundle "$env:RUNNER_TEMP\tauri.offline.json" '-offline'
+          Bundle "$env:RUNNER_TEMP\tauri.small.json" ''
+          Get-ChildItem $out | Format-Table Name, Length -AutoSize
+      # The NSIS installers carry the same exe (hash-checked above).
+      - name: Verify signatures inside the MSIs
+        if: ${{ inputs.sign }}
+        shell: pwsh
+        run: |
+          $bad = @()
+          foreach ($msi in Get-ChildItem "$env:RUNNER_TEMP\installers" -Filter *.msi) {
+            $x = Join-Path $env:RUNNER_TEMP "msi-x\$($msi.BaseName)"
+            $p = Start-Process msiexec.exe -ArgumentList "/a `"$($msi.FullName)`" /qn TARGETDIR=`"$x`"" -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "msiexec /a $($msi.Name) exited $($p.ExitCode)" }
+            $files = Get-ChildItem $x -Recurse -Include *.exe,*.dll
+            if (-not ($files | Where-Object Name -eq 'windows-client.exe')) { throw "windows-client.exe missing from $($msi.Name)" }
+            $bad += $files | Get-AuthenticodeSignature | Where-Object Status -ne 'Valid'
+            "$($msi.Name): $($files.Count) binaries checked"
+          }
+          if ($bad) { $bad | Format-Table Path, Status -AutoSize | Out-String | Write-Host; throw 'Unsigned binaries inside an installer' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.sign && 'windows-client-unsigned' || 'windows-client' }}
+          path: ${{ runner.temp }}\installers
+          if-no-files-found: error
+          retention-days: 7
+
+  sign-client:
+    name: Sign Windows installers
+    needs: windows-client
+    if: ${{ inputs.sign }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-client-unsigned
+          path: installers
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          allow-no-subscriptions: true
+      - uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: ${{ vars.SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.SIGNING_PROFILE }}
+          files-folder: ${{ github.workspace }}\installers
+          files-folder-filter: exe,msi
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          description: DesktopArk
+          description-url: https://github.com/${{ github.repository }}
+          exclude-environment-credential: true
+          exclude-workload-identity-credential: true
+          exclude-managed-identity-credential: true
+          exclude-azure-cli-credential: false
+      - name: Verify signatures
+        shell: pwsh
+        run: |
+          $bad = Get-ChildItem installers -Include *.exe,*.msi -Recurse | Get-AuthenticodeSignature | Where-Object Status -ne 'Valid'
+          if ($bad) { $bad | Format-Table Path, Status, StatusMessage -AutoSize | Out-String | Write-Host; throw 'Unsigned or invalid signature' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-client
+          path: installers
+          if-no-files-found: error
+          retention-days: 7
+
+  # ---------------------------------------------------------------------------
+  # Linux client bundle (Debian bookworm build -> runs on glibc 2.36+)
+  # ---------------------------------------------------------------------------
+  linux-client:
+    name: Linux client bundle
+    if: ${{ inputs.platform != 'windows' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build (SDL3, LGPL FFmpeg, FreeRDP, launcher) in Debian bookworm
+        run: bash desktop-linux/igel/build-in-docker.sh --fresh
+      - name: Package
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          v="${VERSION:-dev}"
+          name="desktopark-linux-$v-x86_64"
+          d="$RUNNER_TEMP/$name"
+          mkdir -p "$d"
+          cp -a desktop-linux/build-igel/bundle/. "$d/"
+          install -m 755 desktop-linux/package/desktopark "$d/desktopark"
+          install -m 755 desktop-linux/igel/recipe/desktopark/input/all/opt/desktopark/bin/fetch-openh264.sh "$d/bin/fetch-openh264.sh"
+          cp desktop-linux/package/README.txt desktop-linux/conn.env.example LICENSE NOTICE "$d/"
+          cp -r desktop-linux/licenses "$d/licenses"
+          # LICENSING TRIPWIRES: no Cisco OpenH264 binary, no GPL FFmpeg.
+          if find "$d" -iname '*openh264*.so*' | grep -q .; then echo "OpenH264 must not be bundled" >&2; exit 1; fi
+          if grep -rl -- '--enable-gpl' "$d/lib" 2>/dev/null | grep -q .; then echo "GPL FFmpeg found in the bundle" >&2; exit 1; fi
+          tar -czf "$RUNNER_TEMP/$name.tgz" -C "$RUNNER_TEMP" "$name"
+          mkdir -p "$RUNNER_TEMP/linux-out"
+          mv "$RUNNER_TEMP/$name.tgz" "$RUNNER_TEMP/linux-out/"
+          cp desktop-linux/build-igel/ldd-report.txt "$RUNNER_TEMP/linux-out/"
+          ls -la "$RUNNER_TEMP/linux-out"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-client
+          path: ${{ runner.temp }}/linux-out
+          if-no-files-found: error
+          retention-days: 7

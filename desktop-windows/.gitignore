@@ -1,0 +1,32 @@
+# Logs
+*.log
+
+# Dependencies / build output
+node_modules
+dist
+dist-ssr
+*.local
+
+# Rust / Tauri
+src-tauri/target
+
+# Bundled native engine binaries (built per-platform, dropped in for `tauri build`).
+# Keep the folder, ignore the heavy artifacts.
+src-tauri/bin/*
+!src-tauri/bin/.gitkeep
+
+# Local fallback copies of the prior engine build (NOT bundled — lives outside bin/).
+src-tauri/bin-backup/
+
+# Local deploy secret (HMAC + target) and ANY backup/variant. NEVER commit.
+# Glob (conn.env*) so conn.env.bak / conn.env.local can't be accidentally staged.
+conn.env*
+
+# Editor / OS
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+
+# Android debug APKs (android/build.sh output)
+android/*.apk

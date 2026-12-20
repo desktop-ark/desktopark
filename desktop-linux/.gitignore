@@ -1,0 +1,23 @@
+# Build outputs and vendored sources (fetched/produced by build.sh + cargo)
+build/
+# build-igel/ is generated — EXCEPT signed release packages (out/) and the
+# public SDK signing certs (certs/), tracked so other machines get the
+# deployable .ipkg via git. (gitignore can't re-include under an ignored
+# dir, hence the /* form.)
+build-igel/*
+!build-igel/out/
+!build-igel/certs/
+# Each .ipkg is ~16 MB, so day-to-day build numbers stay OUT of git — otherwise
+# every rebuild permanently adds 16 MB to the pack. Already-tracked releases are
+# unaffected (gitignore doesn't untrack). To publish a new one deliberately:
+#   git add -f desktop-linux/build-igel/out/desktopark-<ver>.ipkg
+build-igel/out/*.ipkg
+target/
+third_party/SDL/
+third_party/SDL_ttf/
+# OpenH264 headers are re-fetched by build.sh; the lib/ binary is Cisco's and MUST NOT enter the repo
+# (redistributing it voids Cisco's H.264 patent coverage — endpoints download it from Cisco's CDN).
+third_party/openh264/
+
+# Local connector config — holds the HMAC secret + RDP credentials. Never commit.
+conn.env
