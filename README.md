@@ -23,6 +23,66 @@ Open-source VDI: pooled and personal Windows desktops on hypervisors you already
 | Web browser | Optional: in-browser sessions through the relay |
 | Android / Chromebook | 🚧 In progress, not released yet |
 
+## How it works
+
+### On-prem: in the office or over VPN
+
+```mermaid
+flowchart LR
+  C["<b>Endpoint clients</b><br/>Windows · Linux · IGEL apps<br/>in the office or over your VPN"]
+  AG["<b>Agent</b><br/>one per cluster"]
+  WEB["<b>Control plane</b><br/>web app + API<br/>sign-in · pools · broker"]
+  HV["Hypervisors<br/>Hyper-V · Proxmox · Morpheus"]
+  VM["<b>Windows desktops</b><br/>RDP :3389"]
+  DB[("Postgres")]
+
+  C -- "① sign in, get a desktop · HTTPS" --> WEB
+  C == "② RDP, straight to the desktop" ==> VM
+  AG -- "check in, jobs, results · HTTPS" --> WEB
+  AG -- "create · power · delete" --> HV
+  HV --- VM
+  WEB --- DB
+```
+
+1. **Sign in.** The endpoint client signs in to the control plane over HTTPS. The control plane picks a desktop from a pool and returns its address.
+2. **Connect.** The client opens RDP straight to the desktop. Nothing extra to run, and no cloud services.
+
+### Remote access: from anywhere, no VPN
+
+```mermaid
+flowchart LR
+  C["<b>Endpoint clients, from anywhere</b><br/>Windows · Linux · IGEL apps<br/>or a web browser"]
+
+  subgraph server["Your server"]
+    WEB["<b>Control plane</b><br/>web app + API<br/>sign-in · pools · broker"]
+    DB[("Postgres")]
+  end
+
+  subgraph dmz["DMZ"]
+    RELAY["<b>Relay</b> · WSS :443<br/>checks each token<br/>+ browser engine (optional)"]
+  end
+
+  subgraph dc["Your datacenter"]
+    VM["<b>Windows desktops</b><br/>RDP :3389"]
+    HV["Hypervisors<br/>Hyper-V · Proxmox · Morpheus"]
+    AG["<b>Agent</b><br/>one per cluster"]
+  end
+
+  C -- "① sign in, get a desktop + token · HTTPS" --> WEB
+  C == "② WSS + short-lived token" ==> RELAY
+  RELAY == "RDP, only to that desktop" ==> VM
+  RELAY -. "session events" .-> WEB
+  AG -- "outbound only · HTTPS<br/>check in, jobs, results" --> WEB
+  AG -- "create · power · delete" --> HV
+  HV --- VM
+  WEB --- DB
+```
+
+1. **Sign in.** The endpoint client (or a browser) signs in to the control plane over HTTPS and gets a desktop plus a short-lived signed token.
+2. **Connect.** It opens a WebSocket (WSS) to the relay in your DMZ. The relay checks the token and forwards the connection to that one desktop only, so no RDP port is ever open to the internet.
+
+In both setups, an **agent** next to each hypervisor cluster asks the control plane for jobs over HTTPS (create, power on/off, delete) and carries them out. Agents only make outbound calls. You can run both setups at once: office users connect directly, remote users through the relay.
+
 ## Components
 
 | Path | What it is | Needed? | Stack |
@@ -38,12 +98,6 @@ Open-source VDI: pooled and personal Windows desktops on hypervisors you already
 | `rdp-bridge/` | In-browser RDP (WASM decode) | In-browser sessions only | C, Node |
 | `FreeRDP/` | FreeRDP fork used by the clients | Built into the clients | C |
 | `guacamole-server/` | guacd, used for browser sessions | In-browser sessions only | C |
-
-## How it fits together
-
-- Agents run next to each hypervisor and only make outbound calls to the control plane, which hands them provisioning jobs.
-- When a user opens a desktop, the control plane leases one from a pool.
-- On the LAN, the client connects to the desktop directly. From outside, it gets a short-lived token and the relay carries the RDP session to the desktop.
 
 ## Deploying
 
